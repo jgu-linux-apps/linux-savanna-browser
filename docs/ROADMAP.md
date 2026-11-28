@@ -73,7 +73,7 @@ Obecny wygląd Ci odpowiada, więc zmiany wyglądu idą dalej w kolejce.
 - Automatyczny import zakładek i haseł z wybranego folderu (np. eksportów z Maca w iCloud Drive).
 
 ## Wydanie (gdy uznasz, że przeglądarka jest gotowa)
-- Repozytorium na GitHubie (zakładasz Ty), CI z wydaniami przez tag `vX.Y.Z`.
+- Repozytorium na GitHubie: jest (prywatne, jgu-linux-apps/linux-savanna-browser, od 0.5.6; wydania ręcznie: tag `vX.Y.Z` + GitHub Release z .deb). Do zrobienia: CI, publiczne repo.
 - Podpisane repozytorium APT (`~/Projekty/jgu-apt`). Aktualizacje w przeglądarce przełączą się na nie.
 - Śledzenie wydań castLabs Electron, żeby szybko dostawać poprawki bezpieczeństwa Chromium.
 
