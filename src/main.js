@@ -29,7 +29,7 @@ const profile = require('./profile');
 const keyring = require('./keyring');
 
 const NEWTAB = 'savanna://newtab/';
-const PAGES = ['newtab', 'bookmarks', 'settings', 'passwords', 'cards', 'iphone', 'https-error', 'error'];
+const PAGES = ['newtab', 'history', 'bookmarks', 'settings', 'passwords', 'cards', 'iphone', 'https-error', 'error'];
 const SEED = crypto.randomBytes(4).readUInt32LE(0);
 const asset = (f) => path.join(__dirname, 'assets', f);
 
@@ -271,8 +271,13 @@ let nextTabId = 1;
 let privateCounter = 0;
 
 class Win {
-  constructor({ isPrivate = false, urls = null, active = 0, bounds = null } = {}) {
+  constructor({ isPrivate = false, urls = null, active = 0, bounds = null, groups = null, tabGroups = null } = {}) {
     this.isPrivate = isPrivate;
+    // Tab groups (Safari style): null = the default "Tabs" group. Only the current group's tabs are shown;
+    // tabs of the other groups stay loaded in the background.
+    this.groups = Array.isArray(groups) ? groups.filter((g) => g && g.id && typeof g.name === 'string').map((g) => ({ id: String(g.id), name: g.name })) : [];
+    this.group = null;
+    this.lastInGroup = new Map();
     this.ses = setupSession(isPrivate ? session.fromPartition(`savanna-private-${++privateCounter}`) : session.fromPartition('persist:savanna'), isPrivate);
     this.tabs = [];
     this.active = null;
@@ -313,7 +318,11 @@ class Win {
     lastFocused = this;
 
     const list = urls && urls.length ? urls : [NEWTAB];
-    list.forEach((u, i) => this.addTab(u, { background: i !== Math.min(active, list.length - 1) }));
+    const known = new Set(this.groups.map((g) => g.id));
+    list.forEach((u, i) => {
+      const g = tabGroups && known.has(tabGroups[i]) ? tabGroups[i] : null;
+      this.addTab(u, { background: i !== Math.min(active, list.length - 1), group: g });
+    });
     if (!this.active) this.activate(this.tabs[0]);
   }
 
@@ -348,13 +357,13 @@ class Win {
     this.layout();
   }
 
-  addTab(url, { background = false, index = null, webContents: wcExisting = null, webPreferences = null } = {}) {
+  addTab(url, { background = false, index = null, webContents: wcExisting = null, webPreferences = null, group } = {}) {
     const prefs = {
       sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true,
       safeDialogs: true, spellcheck: true, session: this.ses, autoplayPolicy: 'document-user-activation-required',
     };
     const view = new WebContentsView(wcExisting ? { webContents: wcExisting } : { webPreferences: Object.assign({}, webPreferences || {}, prefs) });
-    const tab = { id: nextTabId++, view, win: this, title: '', favicon: null, loading: false, errorFor: null, audible: false, everShown: false };
+    const tab = { id: nextTabId++, view, win: this, group: group === undefined ? this.group : group, title: '', favicon: null, loading: false, errorFor: null, audible: false, everShown: false };
     view.setBackgroundColor(BG());
     view.setVisible(false);
     this.base.contentView.addChildView(view);
@@ -370,7 +379,9 @@ class Win {
   activate(tab) {
     if (!tab || this.base.isDestroyed()) return;
     if (this.active && this.active !== tab) this.active.view.setVisible(false);
+    if (tab.group !== this.group) this.group = tab.group;
     this.active = tab;
+    this.lastInGroup.set(this.group, tab);
     tab.view.setVisible(true);
     if (!tab.everShown) {
       // media in a tab opened in the background waits until the tab is first shown (like Chrome)
@@ -396,8 +407,77 @@ class Win {
     shield.resetStats(tab.view.webContents.id);
     if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close();
     if (!this.tabs.length) { this.base.close(); return; }
-    if (this.active === tab) this.activate(this.tabs[Math.min(i, this.tabs.length - 1)]);
-    else this.pushState();
+    if (this.active === tab) {
+      // stay in the same group: the neighbour in that group, or a new tab when it was the group's last one
+      const vis = this.visible();
+      if (!vis.length) { this.addTab(NEWTAB); return; }
+      const after = this.tabs.slice(i).find((x) => x.group === this.group);
+      this.activate(after || vis[vis.length - 1]);
+    } else this.pushState();
+  }
+
+  visible() { return this.tabs.filter((x) => x.group === this.group); }
+
+  groupName(id) { const g = this.groups.find((x) => x.id === id); return g ? g.name : t('tgDefault'); }
+
+  switchGroup(id) {
+    if (id !== null && !this.groups.some((g) => g.id === id)) return;
+    if (this.active) this.lastInGroup.set(this.group, this.active);
+    this.group = id;
+    const last = this.lastInGroup.get(id);
+    const vis = this.visible();
+    if (last && vis.includes(last)) this.activate(last);
+    else if (vis.length) this.activate(vis[0]);
+    else this.addTab(NEWTAB);
+  }
+
+  // new group; with `fromTabs` the current group's tabs move into it (Safari: "New Tab Group with N Tabs")
+  newGroup(name, fromTabs) {
+    const g = { id: 'g' + crypto.randomBytes(5).toString('hex'), name: String(name || '').trim().slice(0, 60) || t('tgDefaultName', this.groups.length + 1) };
+    this.groups.push(g);
+    if (fromTabs) { for (const x of this.visible()) x.group = g.id; this.group = g.id; this.pushState(); }
+    else this.switchGroup(g.id);
+    return g;
+  }
+
+  renameGroup(id, name) {
+    const g = this.groups.find((x) => x.id === id);
+    if (g && String(name || '').trim()) { g.name = String(name).trim().slice(0, 60); this.pushState(); }
+  }
+
+  // removing a group never closes pages: its tabs go back to the default group
+  deleteGroup(id) {
+    const i = this.groups.findIndex((x) => x.id === id);
+    if (i < 0) return;
+    this.groups.splice(i, 1);
+    for (const x of this.tabs) if (x.group === id) x.group = null;
+    this.lastInGroup.delete(id);
+    if (this.group === id) { this.group = null; if (this.active) this.activate(this.active); }
+    this.pushState();
+  }
+
+  moveToGroup(tab, id) {
+    if (!tab || tab.group === id || (id !== null && !this.groups.some((g) => g.id === id))) return;
+    const wasActive = tab === this.active;
+    tab.group = id;
+    if (wasActive) {
+      const vis = this.visible();
+      if (vis.length) this.activate(vis[0]); else this.addTab(NEWTAB);
+    } else this.pushState();
+  }
+
+  askName(req) {
+    const id = ++nameSeq;
+    nameCallbacks.set(id, req.done);
+    this.setOverlay(true);
+    this.focusChrome();
+    this.ui('askName', { id, title: req.title, ok: req.ok, value: req.value || '', placeholder: req.placeholder || '' });
+  }
+
+  session() {
+    const keep = this.tabs.filter((x) => { const u = x.view.webContents.getURL(); return u && !u.startsWith(NEWTAB); });
+    return { urls: keep.map((x) => x.view.webContents.getURL()), active: Math.max(0, keep.indexOf(this.active)),
+      groups: this.groups, tabGroups: keep.map((x) => x.group) };
   }
 
   pushState() {
@@ -411,11 +491,12 @@ class Win {
       const url = a ? displayUrl(a) : '';
       const info = a ? shield.info(wc.id, wc.getURL()) : null;
       this.ui('state', {
-        tabs: this.tabs.map((x) => ({
+        tabs: this.visible().map((x) => ({
           id: x.id, title: x.title || displayUrl(x) || t('newTab'), favicon: x.favicon, loading: x.loading,
           audible: x.audible, muted: x.view.webContents.isAudioMuted(),
         })),
         active: a ? a.id : null,
+        group: { id: this.group, name: this.group ? this.groupName(this.group) : '' },
         url, internal: a ? internal(wc.getURL()) && !a.errorFor : false,
         canBack: a ? wc.navigationHistory.canGoBack() : false,
         canForward: a ? wc.navigationHistory.canGoForward() : false,
@@ -439,7 +520,7 @@ class Win {
   onClose() {
     this.saveBounds();
     if (!this.isPrivate) {
-      lastClosedSession = { urls: this.tabs.map((x) => x.view.webContents.getURL()).filter((u) => u && !u.startsWith(NEWTAB)), active: Math.max(0, this.tabs.indexOf(this.active)) };
+      lastClosedSession = this.session();
     }
   }
 
@@ -455,11 +536,8 @@ class Win {
 
 let lastClosedSession = null;
 function saveSession() {
-  const list = [...wins].filter((w) => !w.isPrivate).map((w) => ({
-    urls: w.tabs.map((x) => x.view.webContents.getURL()).filter((u) => u && !u.startsWith(NEWTAB)),
-    active: Math.max(0, w.tabs.indexOf(w.active)),
-  })).filter((w) => w.urls.length);
-  if (!list.length && lastClosedSession && lastClosedSession.urls.length) list.push(lastClosedSession);
+  const list = [...wins].filter((w) => !w.isPrivate).map((w) => w.session()).filter((w) => w.urls.length || w.groups.length);
+  if (!list.length && lastClosedSession && (lastClosedSession.urls.length || lastClosedSession.groups.length)) list.push(lastClosedSession);
   store.writeJSON('session.json', list);
 }
 
@@ -689,9 +767,10 @@ function handleKeys(e, input, w) {
     if (k === '0') return run(() => tab && zoom(tab, 0));
     if (k === 'Tab' || k === 'PageDown' || k === 'PageUp') {
       const dir = (k === 'PageUp' || (k === 'Tab' && shift)) ? -1 : 1;
-      return run(() => { const i = w.tabs.indexOf(tab); w.activate(w.tabs[(i + dir + w.tabs.length) % w.tabs.length]); });
+      return run(() => { const vis = w.visible(); const i = vis.indexOf(tab); w.activate(vis[(i + dir + vis.length) % vis.length]); });
     }
-    if (/^[1-9]$/.test(k)) return run(() => w.activate(k === '9' ? w.tabs[w.tabs.length - 1] : w.tabs[Number(k) - 1] || tab));
+    if (/^[1-9]$/.test(k)) return run(() => { const vis = w.visible(); w.activate(k === '9' ? vis[vis.length - 1] : vis[Number(k) - 1] || tab); });
+    if (lower === 'h' || lower === 'y') return run(() => openPage(w, 'savanna://history/'));
     if (k === ',') return run(() => openPage(w, 'savanna://settings/'));
   }
   if (alt && !ctrl) {
@@ -715,7 +794,7 @@ function reopenClosed(w) {
 }
 
 function openPage(w, url) {
-  const existing = w.tabs.find((x) => x.view.webContents.getURL().startsWith(url));
+  const existing = w.visible().find((x) => x.view.webContents.getURL().startsWith(url));
   if (existing) return w.activate(existing);
   const a = w.active;
   if (a && a.view.webContents.getURL().startsWith(NEWTAB)) a.view.webContents.loadURL(url);
@@ -739,6 +818,31 @@ function bookmarkMenuItems(w, nodes) {
     : { label: (n.title || n.url).slice(0, 70), click: () => AWC(w) && AWC(w).loadURL(n.url) });
 }
 
+const nameCallbacks = new Map();
+let nameSeq = 0;
+// Safari's tab group menu (sidebar button): switch group, new group (empty / from these tabs), rename, delete, history
+function groupMenu(w, x, y) {
+  const count = (id) => w.tabs.filter((z) => z.group === id).length;
+  const n = w.visible().length;
+  const ask = (title, ok, value, done) => w.askName({ title, ok, value, done });
+  const tpl = [
+    { label: `${t('tgDefault')}  (${count(null)})`, type: 'checkbox', checked: w.group === null, click: () => w.switchGroup(null) },
+    ...w.groups.map((g) => ({ label: `${g.name}  (${count(g.id)})`, type: 'checkbox', checked: w.group === g.id, click: () => w.switchGroup(g.id) })),
+    { type: 'separator' },
+    { label: t('tgNew'), click: () => ask(t('tgNameTitle'), t('tgCreate'), t('tgDefaultName', w.groups.length + 1), (name) => { if (name != null) w.newGroup(name, false); }) },
+    { label: t('tgNewFrom', n), enabled: n > 0, click: () => ask(t('tgNameTitle'), t('tgCreate'), t('tgDefaultName', w.groups.length + 1), (name) => { if (name != null) w.newGroup(name, true); }) },
+    ...(w.group ? [
+      { type: 'separator' },
+      { label: t('tgRename'), click: () => ask(t('tgNameTitle'), t('tgSave'), w.groupName(w.group), (name) => { if (name != null) w.renameGroup(w.group, name); }) },
+      { label: t('tgDelete'), click: () => w.deleteGroup(w.group) },
+    ] : []),
+    { type: 'separator' },
+    { label: t('history'), accelerator: 'Ctrl+H', click: () => openPage(w, 'savanna://history/') },
+    { label: t('manageBookmarks'), accelerator: 'Ctrl+Shift+O', click: () => openPage(w, 'savanna://bookmarks/') },
+  ];
+  showMenu(w, tpl, x, y);
+}
+
 function mainMenu(w, x, y) {
   const tab = w.active, wc = tab && tab.view.webContents;
   const tpl = [
@@ -748,6 +852,7 @@ function mainMenu(w, x, y) {
     { label: t('newPrivateWindow'), accelerator: 'Ctrl+Shift+N', click: () => new Win({ isPrivate: true }) },
     { label: t('reopenTab'), accelerator: 'Ctrl+Shift+T', enabled: closedTabs.length > 0, click: () => reopenClosed(w) },
     { type: 'separator' },
+    { label: t('history'), accelerator: 'Ctrl+H', click: () => openPage(w, 'savanna://history/') },
     { label: t('bookmarks'), submenu: [
       { label: t('addBookmark'), accelerator: 'Ctrl+D', click: () => toggleBookmark(w) },
       { label: t('showBookmarksBar'), type: 'checkbox', checked: settings.bookmarksBar, accelerator: 'Ctrl+Shift+B', click: () => setSettings({ bookmarksBar: !settings.bookmarksBar }) },
@@ -850,9 +955,14 @@ ipcMain.on('ui:activate', (e, id) => { const w = W(e); w && w.activate(w.tabs.fi
 ipcMain.on('ui:close', (e, id) => { const w = W(e); const tab = w && w.tabs.find((x) => x.id === id); if (tab) w.closeTab(tab); });
 ipcMain.on('ui:moveTab', (e, id, index) => {
   const w = W(e); if (!w) return;
-  const i = w.tabs.findIndex((x) => x.id === id); if (i < 0) return;
-  const [tab] = w.tabs.splice(i, 1);
-  w.tabs.splice(Math.max(0, Math.min(index, w.tabs.length)), 0, tab);
+  const vis = w.visible();
+  const tab = vis.find((x) => x.id === id); if (!tab) return;
+  const from = vis.indexOf(tab);
+  const target = vis[Math.max(0, Math.min(index, vis.length - 1))];
+  if (!target || target === tab) return;
+  w.tabs.splice(w.tabs.indexOf(tab), 1);
+  const at = w.tabs.indexOf(target);
+  w.tabs.splice(from < index ? at + 1 : at, 0, tab);   // moving right lands after the target, left before it
   w.pushState();
 });
 ipcMain.on('ui:mute', (e, id) => { const w = W(e); const tab = w && w.tabs.find((x) => x.id === id); if (tab) { tab.view.webContents.setAudioMuted(!tab.view.webContents.isAudioMuted()); w.pushState(); } });
@@ -864,6 +974,12 @@ ipcMain.on('ui:tabMenu', (e, id, x, y) => {
     { label: t('reload'), click: () => wc.reload() },
     { label: t('duplicateTab'), click: () => w.addTab(wc.getURL(), { index: w.tabs.indexOf(tab) + 1 }) },
     { label: wc.isAudioMuted() ? t('unmuteTab') : t('muteTab'), click: () => { wc.setAudioMuted(!wc.isAudioMuted()); w.pushState(); } },
+    { label: t('tgMoveTo'), submenu: [
+      ...[{ id: null, name: t('tgDefault') }, ...w.groups].filter((g) => g.id !== tab.group).map((g) => ({ label: g.name, click: () => w.moveToGroup(tab, g.id) })),
+      { type: 'separator' },
+      { label: t('tgNewEllipsis'), click: () => w.askName({ title: t('tgNameTitle'), ok: t('tgCreate'), value: t('tgDefaultName', w.groups.length + 1),
+        done: (name) => { if (name == null) return; const g = w.newGroup(name, false); w.moveToGroup(tab, g.id); } }) },
+    ] },
     { type: 'separator' },
     { label: t('closeTab'), accelerator: 'Ctrl+W', click: () => w.closeTab(tab) },
   ], x, y);
@@ -877,6 +993,14 @@ ipcMain.on('ui:win', (e, what) => {
   else if (what === 'close') w.base.close();
 });
 ipcMain.on('ui:menu', (e, x, y) => { const w = W(e); w && mainMenu(w, x, y); });
+ipcMain.on('ui:groupMenu', (e, x, y) => { const w = W(e); w && groupMenu(w, x, y); });
+ipcMain.on('ui:nameResult', (e, id, value) => {
+  const fn = nameCallbacks.get(id);
+  nameCallbacks.delete(id);
+  const w = W(e);
+  if (AWC(w)) AWC(w).focus();
+  if (fn) fn(value == null ? null : String(value));
+});
 ipcMain.on('ui:bookmark', (e) => { const w = W(e); w && toggleBookmark(w); });
 ipcMain.on('ui:barFolder', (e, id, x, y) => {
   const w = W(e); if (!w) return;
@@ -1572,6 +1696,21 @@ page('clearData', async () => {
   closedTabs.length = 0;
   return true;
 });
+page('history:list', (_e, q) => {
+  const ql = String(q || '').toLowerCase().trim();
+  return [...history.entries()]
+    .filter(([u, h]) => /^https?:/.test(u) && (!ql || u.toLowerCase().includes(ql) || String(h.t || '').toLowerCase().includes(ql)))
+    .sort((a, b) => b[1].l - a[1].l).slice(0, 1500)
+    .map(([url, h]) => ({ url, title: h.t || '', last: h.l, visits: h.v }));
+});
+page('history:remove', (_e, urls) => { for (const u of [].concat(urls || [])) history.delete(String(u)); saveHistory(); broadcastPages('history-changed'); return true; });
+// "since" in ms (0 = everything): like Safari's Clear History (last hour / today / all)
+page('history:clear', (_e, since) => {
+  const from = Number(since) || 0;
+  for (const [u, h] of [...history.entries()]) if (h.l >= from) history.delete(u);
+  saveHistory(); broadcastPages('history-changed');
+  return true;
+});
 page('newtab', () => {
   const freq = [...history.entries()].filter(([u]) => /^https?:/.test(u)).sort((a, b) => b[1].v - a[1].v).slice(0, 8)
     .map(([url, h]) => ({ url, title: h.t || url }));
@@ -1688,7 +1827,7 @@ app.whenReady().then(async () => {
   if (once) { try { fs.rmSync(path.join(store.dir(), 'restore-once.json')); } catch {} }
   const saved = settings.restoreSession || once ? store.readJSON('session.json', []) : [];
   if (process.argv.includes('--private')) new Win({ isPrivate: true, urls: argvUrls });
-  else if (saved.length && !argvUrls.length) saved.forEach((s) => new Win({ urls: s.urls, active: s.active }));
+  else if (saved.length && !argvUrls.length) saved.forEach((s) => new Win({ urls: s.urls, active: s.active, groups: s.groups, tabGroups: s.tabGroups }));
   else new Win({ urls: argvUrls });
   scheduleUpdateChecks();
   scheduleProfileBackups();

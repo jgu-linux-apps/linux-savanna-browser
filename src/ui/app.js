@@ -37,14 +37,16 @@ function tabButton(btn, fn) {
   btn.addEventListener('mousedown', (e) => { e.stopPropagation(); e.preventDefault(); });
   btn.addEventListener('mouseup', (e) => { if (e.button === 0) { e.stopPropagation(); fn(); } });
 }
+// The active tab IS the address pill; the other tabs sit before and after it. The pill element never moves in the
+// DOM (moving a focused <input> would blur it), only the inactive tabs around it are rebuilt.
 function renderTabs() {
-  const box = $('tabs');
-  box.textContent = '';
-  const n = state.tabs.length;
-  const avail = Math.max(200, window.innerWidth - 220);
-  const narrow = avail / Math.max(1, n) < 96;
-  for (const tb of state.tabs) {
-    const d = el('div', 'tab' + (tb.id === state.active ? ' active' : '') + (tb.loading ? ' loading' : '') + (narrow ? ' narrow' : ''));
+  const strip = $('strip'), pill = $('pill');
+  for (const c of [...strip.children]) if (c !== pill) c.remove();
+  const ai = Math.max(0, state.tabs.findIndex((z) => z.id === state.active));
+  strip.classList.toggle('multi', state.tabs.length > 1);
+  state.tabs.forEach((tb, i) => {
+    if (i === ai) return;
+    const d = el('div', 'tab' + (tb.loading ? ' loading' : ''));
     d.title = tb.title;
     d.draggable = true;
     const fav = el('span', 'fav');
@@ -71,13 +73,26 @@ function renderTabs() {
       if (dragId == null || dragId === tb.id) return;
       ui.send('moveTab', dragId, state.tabs.findIndex((z) => z.id === tb.id));
     });
-    box.appendChild(d);
-  }
+    if (i < ai) strip.insertBefore(d, pill); else strip.appendChild(d);
+  });
+  const act = state.tabs[ai];
+  const aud = $('pillaud');
+  aud.hidden = !(act && (act.audible || act.muted));
+  if (act) aud.querySelector('use').setAttribute('href', act.muted ? '#i-muted' : '#i-speaker');
+  const g = state.group;
+  $('groupname').textContent = g && g.name ? g.name : '';
+  $('groupbtn').classList.toggle('named', !!(g && g.name));
 }
+$('pill').addEventListener('dragover', (e) => { if (dragId != null) e.preventDefault(); });
+$('pill').addEventListener('drop', (e) => { e.preventDefault(); if (dragId != null) ui.send('moveTab', dragId, state.tabs.findIndex((z) => z.id === state.active)); });
+$('pill').addEventListener('auxclick', (e) => { if (e.button === 1 && e.target !== addr) ui.send('close', state.active); });
+$('pill').addEventListener('contextmenu', (e) => { if (e.target === addr) return; e.preventDefault(); ui.send('tabMenu', state.active, e.clientX, e.clientY); });
+$('pillclose').addEventListener('click', () => ui.send('close', state.active));
+$('pillaud').addEventListener('click', () => ui.send('mute', state.active));
+$('groupbtn').addEventListener('click', () => { const r = $('groupbtn').getBoundingClientRect(); ui.send('groupMenu', r.left, r.bottom + 4); });
 $('newtab').addEventListener('click', () => ui.send('newTab'));
-$('tabrow').addEventListener('dblclick', (e) => { if (e.target.classList.contains('drag') || e.target.id === 'tabrow') ui.send('win', 'max'); });
+$('toolbar').addEventListener('dblclick', (e) => { if (e.target.classList.contains('drag') || e.target.id === 'toolbar' || e.target.id === 'strip') ui.send('win', 'max'); });
 document.querySelectorAll('[data-win]').forEach((b) => b.addEventListener('click', () => ui.send('win', b.dataset.win)));
-window.addEventListener('resize', renderTabs);
 
 // ---------- toolbar ----------
 $('back').addEventListener('click', () => ui.send('back'));
@@ -485,7 +500,35 @@ function renderPwPrompt(p) {
   if (!pwShown) { pwShown = true; overlay(true); }
 }
 
+// ---------- tab group name ----------
+let nameReq = null;
+function askName(req) {
+  closeMenus(false);
+  nameReq = req;
+  $('nametitle').textContent = req.title;
+  $('nameok').textContent = req.ok;
+  $('namecancel').textContent = S.cdCancel || 'Cancel';
+  const inp = $('nameinput');
+  inp.value = req.value || '';
+  inp.placeholder = req.placeholder || '';
+  const r = $('groupbtn').getBoundingClientRect();
+  Object.assign($('namepop').style, { left: Math.max(8, r.left) + 'px', top: r.bottom + 8 + 'px' });
+  if ($('namepop').hidden) { $('namepop').hidden = false; overlay(true); }
+  setTimeout(() => { inp.focus(); inp.select(); }, 0);
+}
+function closeName(ok) {
+  if ($('namepop').hidden) return;
+  $('namepop').hidden = true; overlay(false);
+  const req = nameReq; nameReq = null;
+  if (req) ui.send('nameResult', req.id, ok ? $('nameinput').value.trim() : null);
+}
+$('nameok').addEventListener('click', () => closeName(true));
+$('namecancel').addEventListener('click', () => closeName(false));
+$('nameinput').addEventListener('keydown', (e) => { if (e.key === 'Enter') closeName(true); else if (e.key === 'Escape') closeName(false); });
+$('backdrop').addEventListener('mousedown', () => closeName(false));
+
 // ---------- messages from main ----------
+ui.on('askName', askName);
 ui.on('pwPrompt', renderPwPrompt);
 ui.on('menu', showMenu);
 ui.on('update', (v) => { $('menu').classList.toggle('update', !!v); $('menu').title = v ? fmtS(S.updateTo, v) : S.settings; });

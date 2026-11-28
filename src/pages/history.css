@@ -1,0 +1,21 @@
+.head { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+.head h1 { margin: 0; flex: 1; }
+#search { width: 280px; }
+.day { margin: 22px 0 8px; }
+.card.rows { padding: 6px; }
+.hr { display: flex; align-items: center; gap: 12px; padding: 7px 10px; border-radius: 9px; cursor: pointer; }
+.hr:hover { background: var(--hover); }
+.hr .lt { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; color: #fff; font-weight: 700; font-size: 13px; flex: none; }
+.hr .tx { flex: 1; min-width: 0; }
+.hr .tt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hr .hu { color: var(--fg3); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hr .tm { color: var(--fg3); font-size: 12px; flex: none; font-variant-numeric: tabular-nums; }
+.hr .rm { width: 26px; height: 26px; border: 0; border-radius: 7px; background: none; color: var(--fg2); cursor: pointer; display: grid; place-items: center; opacity: 0; flex: none; font-size: 15px; }
+.hr:hover .rm { opacity: 1; }
+.hr .rm:hover { background: var(--accent-soft); color: var(--fg); }
+.empty { padding: 40px 0; text-align: center; }
+#clearbox { padding: 16px; margin-bottom: 18px; display: flex; flex-direction: column; gap: 12px; }
+.chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.chip.on { background: var(--accent-soft); box-shadow: 0 0 0 2px var(--accent); }
+.acts { display: flex; gap: 8px; justify-content: flex-end; }
+.danger-bg { background: linear-gradient(90deg, #e0245e, #f0603a) !important; }

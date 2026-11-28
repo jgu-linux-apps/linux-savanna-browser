@@ -91,7 +91,10 @@ module.exports = async (api) => {
     await wait(600);
     note('closeByClick', [before, w.tabs.length]);
     // and the active tab
-    const r2 = await w.chrome.webContents.executeJavaScript(`(() => { const b = document.querySelector('.tab.active .x').getBoundingClientRect();
+    // compact tabs: the active tab is the address pill; its × appears while the pointer is over the pill
+    const pc = await w.chrome.webContents.executeJavaScript(`(() => { const b = document.getElementById('pill').getBoundingClientRect(); return [Math.round(b.left + 60), Math.round(b.top + b.height / 2)]; })()`);
+    w.chrome.webContents.sendInputEvent({ type: 'mouseMove', x: pc[0], y: pc[1] }); await wait(300);
+    const r2 = await w.chrome.webContents.executeJavaScript(`(() => { const b = document.getElementById('pillclose').getBoundingClientRect();
       return [Math.round(b.left + b.width / 2), Math.round(b.top + b.height / 2)]; })()`);
     for (const type of ['mouseMove', 'mouseDown', 'mouseUp']) {
       w.chrome.webContents.sendInputEvent({ type, x: r2[0], y: r2[1], button: 'left', clickCount: 1 });
@@ -417,6 +420,60 @@ z.close()`, zipPath]);
     note('pillNarrow', await cw2.executeJavaScript("Math.round(document.getElementById('pill').getBoundingClientRect().width)"));
     await shot(w, '22-narrow');
     w.base.setBounds(b0); await wait(500);
+    // ---- compact tab row: several tabs share the row with the address pill, which shrinks
+    const cw3 = w.chrome.webContents;
+    const pillW = () => cw3.executeJavaScript("Math.round(document.getElementById('pill').getBoundingClientRect().width)");
+    const oneTab = await pillW();
+    for (const u of ['savanna://bookmarks/', 'savanna://settings/', 'https://example.com/']) w.addTab(u, { background: true });
+    await wait(1200);
+    const layout = await cw3.executeJavaScript(`(() => { const r = (e) => e.getBoundingClientRect();
+      const tabs = [...document.querySelectorAll('#strip .tab')].map((e) => Math.round(r(e).width));
+      return { tabs, pill: Math.round(r(document.getElementById('pill')).width), rows: document.getElementById('bars').offsetHeight,
+        winBtnsRight: Math.round(window.innerWidth - r(document.getElementById('wincontrols')).right) }; })()`);
+    note('compactTabs', Object.assign({ oneTab }, layout));
+    note('compactOk', layout.tabs.length === w.visible().length - 1 && layout.pill < oneTab && layout.pill >= 220 && layout.winBtnsRight < 4);
+    await shot(w, '23-compact-tabs');
+    // ---- tab groups: a named group shows only its own tabs; switching back restores the others
+    const allBefore = w.tabs.length, visBefore = w.visible().length;
+    const grp = w.newGroup('Praca', false);
+    await wait(1200);
+    const gs = await cw3.executeJavaScript(`({ name: document.getElementById('groupname').textContent, tabs: document.querySelectorAll('#strip .tab').length })`);
+    note('groupNew', { all: w.tabs.length, visible: w.visible().length, ui: gs });
+    note('groupOk', w.tabs.length === allBefore + 1 && w.visible().length === 1 && gs.name === 'Praca' && gs.tabs === 0);
+    w.active.view.webContents.loadURL('https://example.org/'); await loaded(w.active.view.webContents);
+    await shot(w, '24-group');
+    // group menu from the sidebar button (real click)
+    const gb = await cw3.executeJavaScript(`(() => { const b = document.getElementById('groupbtn').getBoundingClientRect(); return [Math.round(b.left + b.width / 2), Math.round(b.top + b.height / 2)]; })()`);
+    for (const type of ['mouseMove', 'mouseDown', 'mouseUp']) { cw3.sendInputEvent({ type, x: gb[0], y: gb[1], button: 'left', clickCount: 1 }); await wait(120); }
+    await wait(900);
+    const gm = await cw3.executeJavaScript("[...document.querySelectorAll('.menu .ml')].map((e) => e.textContent)");
+    note('groupMenu', gm);
+    await shot(w, '25-group-menu');
+    for (const type of ['keyDown', 'keyUp']) { cw3.sendInputEvent({ type, keyCode: 'Escape' }); await wait(80); }
+    await wait(400);
+    // name popover: type a new name and press Enter
+    let named = null;
+    w.askName({ title: 'Nazwa grupy kart', ok: 'Zapisz', value: 'Praca', done: (v) => { named = v; if (v) w.renameGroup(grp.id, v); } });
+    await wait(800);
+    cw3.focus();
+    await cw3.executeJavaScript("document.getElementById('nameinput').select()");
+    for (const ch of 'Wakacje') { cw3.sendInputEvent({ type: 'char', keyCode: ch }); await wait(60); }
+    await shot(w, '26-group-name');
+    for (const type of ['keyDown', 'keyUp']) { cw3.sendInputEvent({ type, keyCode: 'Return' }); await wait(80); }
+    await wait(600);
+    note('groupRename', { named, name: w.groupName(grp.id), overlay: w.overlay });
+    note('groupRenameOk', named === 'Wakacje' && w.groupName(grp.id) === 'Wakacje' && !w.overlay);
+    w.switchGroup(null); await wait(800);
+    note('groupBack', { visible: w.visible().length, expected: visBefore, session: w.session().groups });
+    note('groupBackOk', w.visible().length === visBefore && w.session().tabGroups.includes(grp.id));
+    // ---- history page
+    openHistory: {
+      w.addTab('savanna://history/'); await loaded(w.active.view.webContents); await wait(800);
+      const hv = await w.active.view.webContents.executeJavaScript("({ days: document.querySelectorAll('.day').length, rows: document.querySelectorAll('.hr').length, first: (document.querySelector('.hr .hu') || {}).textContent })");
+      note('historyPage', hv);
+      note('historyOk', hv.rows > 0 && hv.days > 0);
+      await shot(w, '27-history');
+    }
     note('ok', true);
   } catch (e) {
     note('error', String(e && e.stack || e));

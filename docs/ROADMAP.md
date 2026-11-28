@@ -1,6 +1,6 @@
 # Savanna: plan kolejnych wersji
 
-Stan: 2026-11-28 (wersja 0.5.6). Przeglądarka jest tylko do Twojego użytku, dopóki nie będzie dopracowana.
+Stan: 2026-11-28 (wersja 0.5.7). Przeglądarka jest tylko do Twojego użytku, dopóki nie będzie dopracowana.
 Kopiujemy układ, zachowanie i funkcje Safari. Nazwa, ikona i grafiki zostają nasze (bez logo i znaków Apple).
 Obecny wygląd Ci odpowiada, więc zmiany wyglądu idą dalej w kolejce.
 
@@ -34,7 +34,7 @@ Obecny wygląd Ci odpowiada, więc zmiany wyglądu idą dalej w kolejce.
 - Zaszyfrowany profil (zakładki, hasła, historia, ustawienia) z własnym hasłem profilu: kopia lokalna + iCloud Drive → Savanna,
   automatycznie raz na dobę; przywracanie z iCloud albo z pliku (pusta Savanna = odtworzenie 1:1, inaczej scalenie).
 
-## 0.4.1–0.5.6 (zrobione)
+## 0.4.1–0.5.7 (zrobione)
 - Podmenu z opóźnieniem i obok menu; krótsze „Zakładki”.
 - Logowanie dwuetapowe (Google, Apple, Microsoft): podpowiedź przy samym e-mailu, hasło wpisuje się na następnym ekranie.
 - **Logowanie do Google działa** (oryginalny identyfikator Electrona na stronach Google/YouTube).
@@ -44,9 +44,11 @@ Obecny wygląd Ci odpowiada, więc zmiany wyglądu idą dalej w kolejce.
 - 0.5.4: podpowiedź wpisywana od razu w pasku adresu (np. „you” → youtube.com, Enter otwiera), węższe pole adresu (rozszerza się przy pisaniu).
 - 0.5.5: jasna ikona bez białej otoczki (sama okrągła tarcza z kolorowym pierścieniem).
 - 0.5.6: jasna ikona na brzoskwiniowym kafelku (wariant A), kształt jak w całej serii.
+- 0.5.7: jeden pasek jak w Safari (karty obok pola adresu, które zwęża się przy kolejnych kartach; przyciski okna po prawej);
+  grupy kart z własną nazwą (przycisk z lewej, menu karty → „Przenieś do grupy kart”, zapamiętywane w sesji); Historia (`savanna://history`, Ctrl+H).
 
 ## 0.6 – codzienna wygoda (następne, proponowane)
-1. Historia (`savanna://history`) z wyszukiwaniem i usuwaniem; lista pobranych (`savanna://downloads`).
+1. Lista pobranych (`savanna://downloads`). (Historia: zrobiona w 0.5.7.)
 2. Okienko przy ☆: nazwa i folder zakładki; pasek stanu z adresem linku pod kursorem.
 3. Ikona głośnika na karcie + wyciszanie jednym kliknięciem (jest), plus „Wycisz wszystkie inne karty”.
 4. Czytnik (Reader) w stylu Safari; obraz w obrazie dla filmów (przycisk przy filmie).
@@ -61,9 +63,9 @@ Obecny wygląd Ci odpowiada, więc zmiany wyglądu idą dalej w kolejce.
 - Bezpośredni import z Firefoksa (bez pliku CSV), jeśli nie ma hasła głównego.
 
 ## 0.7 – Safari: układ i organizacja
-- Układ kart „Osobny” (obecny) i „Kompaktowy” (karty w jednym pasku z adresem), do wyboru.
+- Układ kart „Kompaktowy” jest od 0.5.7; ewentualnie „Osobny” do wyboru.
 - Pasek boczny: zakładki, Lista Czytelnicza, grupy kart. Przegląd kart (siatka miniatur).
-- Grupy kart i profile (osobne ciasteczka, historia i hasła, np. „Prywatny” / „Praca”).
+- Grupy kart: podstawowe są od 0.5.7. Profile (osobne ciasteczka, historia i hasła, np. „Prywatny” / „Praca”).
 - Strona startowa do ustawienia (kolejność sekcji, tło).
 
 ## 0.8 – iPhone i system

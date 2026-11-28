@@ -116,7 +116,7 @@ if (location.protocol === 'savanna:' && window.top === window) {
     strings: () => call('strings'),
     call,
     on: (channel, fn) => {
-      if (!['bookmarks-changed', 'settings-changed', 'stats-changed', 'update-changed', 'passwords-changed', 'cards-changed'].includes(channel)) return;
+      if (!['bookmarks-changed', 'settings-changed', 'stats-changed', 'update-changed', 'passwords-changed', 'cards-changed', 'history-changed'].includes(channel)) return;
       ipcRenderer.on('page:' + channel, (_e, ...a) => fn(...a));
     },
   });

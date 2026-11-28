@@ -1,0 +1,27 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:">
+<title>History</title>
+<link rel="stylesheet" href="pages.css">
+<link rel="stylesheet" href="history.css">
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <h1 data-s="hiTitle">History</h1>
+    <input id="search" type="search" data-ph="hiSearch">
+    <button id="clear" class="btn" data-s="hiClear">Clear history…</button>
+  </div>
+  <div id="clearbox" class="card" hidden>
+    <div class="chips"><button class="btn chip on" data-since="hour"></button><button class="btn chip" data-since="today"></button><button class="btn chip" data-since="all"></button></div>
+    <div id="clearq" class="muted"></div>
+    <div class="acts"><button id="clearno" class="btn" data-s="hiCancel">Cancel</button><button id="clearyes" class="btn primary danger-bg" data-s="hiClearBtn">Clear</button></div>
+  </div>
+  <div id="list"></div>
+</div>
+<script src="common.js"></script>
+<script src="history.js"></script>
+</body>
+</html>

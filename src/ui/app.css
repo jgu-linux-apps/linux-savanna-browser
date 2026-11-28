@@ -5,7 +5,7 @@
   --bar-solid: #f4f1ff;
   --line: rgba(76, 56, 160, .22);
   --pill: #ffffff; --pill-focus: #ffffff;
-  --tab: transparent; --tab-hover: rgba(124, 92, 255, .10); --tab-active: #ffffff;
+  --tab: rgba(23, 18, 46, .035); --tab-hover: rgba(124, 92, 255, .10); --tab-active: #ffffff;
   --accent: #6a46f5; --accent2: #1593c4; --accent-soft: rgba(106, 70, 245, .16); --sel: rgba(106, 70, 245, .30);
   --hover: rgba(23, 18, 46, .08); --pop: #fbfaff; --pop-shadow: 0 14px 40px rgba(60, 40, 140, .22), 0 0 0 1px rgba(124, 92, 255, .14);
   --danger: #e0245e; --good: #10b981; --warn: #f59e0b;
@@ -20,7 +20,7 @@
     --bar-solid: #0f1220;
     --line: rgba(255, 255, 255, .07);
     --pill: rgba(255, 255, 255, .06); --pill-focus: rgba(255, 255, 255, .10);
-    --tab-hover: rgba(255, 255, 255, .05); --tab-active: rgba(255, 255, 255, .09);
+    --tab: rgba(255, 255, 255, .03); --tab-hover: rgba(255, 255, 255, .07); --tab-active: rgba(255, 255, 255, .09);
     --accent: #a855f7; --accent2: #22d3ee; --accent-soft: rgba(168, 85, 247, .22); --sel: rgba(168, 85, 247, .45);
     --hover: rgba(255, 255, 255, .08); --pop: #161a2e; --pop-shadow: 0 14px 40px rgba(0, 0, 0, .55), 0 0 0 1px rgba(34, 211, 238, .18);
     color-scheme: dark;
@@ -38,27 +38,24 @@ body.private #bars { background: var(--private); --fg: #f3f0ff; --fg2: rgba(243,
   --pill: rgba(255, 255, 255, .12); --pill-focus: rgba(255, 255, 255, .18); --tab-active: rgba(255, 255, 255, .16); --tab-hover: rgba(255, 255, 255, .08);
   --hover: rgba(255, 255, 255, .12); --line: rgba(255, 255, 255, .12); color: var(--fg); }
 .drag { flex: 1; align-self: stretch; -webkit-app-region: drag; min-width: 24px; }
-.drag.small { flex: 0 0 auto; min-width: 8px; width: 4%; max-width: 60px; }
+.drag.small { flex: 0 0 auto; min-width: 10px; width: 3%; max-width: 48px; }
 
-/* ---- tab row ---- */
-#tabrow { height: 38px; display: flex; align-items: center; padding: 0 0 0 8px; gap: 4px; -webkit-app-region: drag; }
-#tabs { display: flex; gap: 4px; min-width: 0; flex: 0 1 auto; height: 30px; align-items: stretch; -webkit-app-region: no-drag; overflow: hidden; }
-.tab { position: relative; display: flex; align-items: center; gap: 7px; width: 220px; min-width: 44px; flex: 0 1 220px; padding: 0 6px 0 10px;
-  border-radius: 9px; background: var(--tab); color: var(--fg2); transition: background .12s; }
+/* ---- tabs (Safari "compact": one row, the active tab is the address field) ---- */
+#strip { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 6px; height: 34px; -webkit-app-region: no-drag; }
+.tab { position: relative; display: flex; align-items: center; justify-content: center; gap: 7px; flex: 1 1 0; min-width: 34px; max-width: 240px; height: 32px;
+  padding: 0 8px; border-radius: 10px; background: var(--tab); color: var(--fg2); transition: background .12s; container-type: inline-size; }
 .tab:hover { background: var(--tab-hover); }
-.tab.active { background: var(--tab-active); color: var(--fg); box-shadow: 0 1px 3px rgba(40, 20, 100, .10), 0 0 0 1px var(--line); }
 .tab .fav { width: 16px; height: 16px; flex: none; border-radius: 3px; display: grid; place-items: center; }
 .tab .fav img { width: 16px; height: 16px; object-fit: contain; }
 .tab .fav svg { width: 15px; height: 15px; color: var(--fg3); }
-.tab .title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; mask-image: linear-gradient(90deg, #000 85%, transparent); }
-.tab .x, .tab .aud { width: 20px; height: 20px; border-radius: 6px; display: grid; place-items: center; opacity: 0; flex: none; }
+.tab .title { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; }
+.tab .x, .tab .aud { width: 20px; height: 20px; border-radius: 6px; display: grid; place-items: center; flex: none; }
+.tab .x { position: absolute; left: 6px; top: 6px; opacity: 0; background: var(--tab-hover); }
 .tab .aud { opacity: .8; }
 .tab .x svg, .tab .aud svg { width: 13px; height: 13px; stroke-width: 2.2; }
-.tab:hover .x, .tab.active .x { opacity: .7; }
+.tab:hover .x { opacity: .8; }
 .tab .x:hover, .tab .aud:hover { background: var(--hover); opacity: 1; }
-.tab.narrow .title { display: none; }
-.tab.narrow { padding: 0; justify-content: center; }
-.tab.narrow:not(.active) .x { display: none; }
+@container (max-width: 84px) { .tab .title, .tab .aud { display: none; } }
 .tab.loading .fav { border-radius: 50%; border: 2px solid var(--accent-soft); border-top-color: var(--accent); animation: spin .8s linear infinite; }
 .tab.loading .fav > * { display: none; }
 .tab.dragging { opacity: .5; }
@@ -77,18 +74,30 @@ body.private #bars { background: var(--private); --fg: #f3f0ff; --fg2: rgba(243,
 .wc.close:hover { background: var(--danger); color: #fff; }
 body.fullscreen #wincontrols { display: none; }
 
-/* ---- toolbar ---- */
-#toolbar { height: 44px; display: flex; align-items: center; padding: 0 8px 6px; gap: 2px; }
-/* compact like Safari when idle (shrinks with the window), wider while editing */
-#pill { position: relative; flex: 0 1 520px; min-width: 180px; max-width: 520px; margin: 0 auto; transition: flex-basis .16s ease, max-width .16s ease; height: 34px; border-radius: 10px; background: var(--pill);
+/* ---- toolbar: the only row (group button, back/forward, tabs + address, actions, window buttons) ---- */
+#toolbar { height: 48px; display: flex; align-items: center; padding: 0 0 0 8px; gap: 2px; -webkit-app-region: drag; }
+#toolbar > button { -webkit-app-region: no-drag; }
+.icon.wide { width: auto; min-width: 44px; padding: 0 6px; display: flex; gap: 3px; }
+.icon .chev { width: 12px; height: 12px; stroke-width: 2.2; color: var(--fg3); }
+#groupname { font-size: 12.5px; font-weight: 600; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#groupname:empty { display: none; }
+#groupbtn.named { color: var(--accent); }
+/* the address pill shrinks as tabs are added (flex 2 : 1 per tab) and widens while editing */
+#pill { position: relative; flex: 2 1 0; min-width: 220px; max-width: 560px; transition: min-width .16s ease, max-width .16s ease; height: 34px; border-radius: 10px; background: var(--pill);
   display: flex; align-items: center; gap: 2px; padding: 0 4px; box-shadow: 0 0 0 1px var(--line); -webkit-app-region: no-drag; overflow: hidden; }
-#pill.focus { flex-basis: 720px; max-width: 720px; background: var(--pill-focus); box-shadow: 0 0 0 2px var(--accent), 0 6px 18px var(--accent-soft); }
+#strip.multi #pill { flex-grow: 3; }
+#pill.focus { min-width: min(520px, 100%); max-width: 720px; background: var(--pill-focus); box-shadow: 0 0 0 2px var(--accent), 0 6px 18px var(--accent-soft); }
+#pillclose { display: none; }
+#strip.multi #pill:not(.focus):hover #pillclose { display: flex; }
+#strip.multi #pill:not(.focus):hover #shieldbtn { display: none; }
+#pill.focus #reload, #pill.focus #star, #pill.focus #pillaud { display: none; }
+#wincontrols { -webkit-app-region: no-drag; }
 #address { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; color: var(--fg); font: inherit; font-size: 14px; padding: 0 6px; }
 #address::placeholder { color: var(--fg3); }
 #address::selection { background: var(--sel); color: var(--fg); }
 #inlinehint { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; font-size: 14px; color: var(--fg3);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
-#display { position: absolute; left: 70px; right: 70px; top: 0; bottom: 0; display: flex; align-items: center; justify-content: center; gap: 6px;
+#display { position: absolute; left: 76px; right: 76px; top: 0; bottom: 0; display: flex; align-items: center; justify-content: center; gap: 6px;
   pointer-events: none; font-size: 14px; color: var(--fg); white-space: nowrap; overflow: hidden; }
 #display .path { color: var(--fg3); overflow: hidden; text-overflow: ellipsis; }
 #pill:not(.focus).has-display #address { color: transparent; }
@@ -188,3 +197,9 @@ body.private .pop { --fg: #17122e; --fg2: rgba(23, 18, 46, .80); --fg3: rgba(23,
 .pbtn.link { background: none; box-shadow: none; color: var(--fg2); margin-right: auto; padding-left: 0; }
 .pbtn.link:hover { color: var(--accent); }
 .mi.sub.open:not(.hl) { background: var(--accent-soft); color: var(--fg); }
+
+/* ---- tab group name ---- */
+#namepop { width: 320px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+#nameinput { height: 32px; border-radius: 8px; border: 0; outline: 0; background: var(--pill); box-shadow: 0 0 0 1px var(--line); color: var(--fg); padding: 0 10px; font: inherit; font-size: 14px; user-select: text; }
+#nameinput:focus { box-shadow: 0 0 0 2px var(--accent); }
+#namepop .pwa { margin-top: 0; }
