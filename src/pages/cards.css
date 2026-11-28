@@ -1,0 +1,21 @@
+.head { display: flex; align-items: center; gap: 10px; }
+.head h1 { flex: 1; margin: 0; }
+.form { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 16px; margin: 14px 0; }
+.form .exp { display: flex; align-items: center; gap: 6px; }
+.form .exp input { width: 80px; }
+.form .acts { display: flex; gap: 8px; grid-column: 1 / -1; }
+#msg { min-height: 20px; margin: 8px 2px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
+.cc { position: relative; aspect-ratio: 1.586; border-radius: 16px; padding: 18px; color: #fff; display: flex; flex-direction: column;
+  justify-content: space-between; box-shadow: 0 14px 30px rgba(40, 20, 120, .28); overflow: hidden;
+  background: radial-gradient(ellipse at 110% -10%, rgba(255, 255, 255, .28), transparent 50%), linear-gradient(135deg, #6a46f5, #1593c4); }
+.cc.mc { background: radial-gradient(ellipse at 110% -10%, rgba(255, 255, 255, .25), transparent 50%), linear-gradient(135deg, #f0563c, #8b2fd0); }
+.cc.amex { background: radial-gradient(ellipse at 110% -10%, rgba(255, 255, 255, .25), transparent 50%), linear-gradient(135deg, #1f8a70, #1b4f9c); }
+.cc .top { display: flex; justify-content: space-between; font-weight: 600; }
+.cc .num { font: 600 20px/1 "Ubuntu Mono", monospace; letter-spacing: 2px; }
+.cc .bot { display: flex; justify-content: space-between; align-items: flex-end; font-size: 13px; opacity: .95; }
+.cc .del { position: absolute; right: 10px; bottom: 10px; background: rgba(0, 0, 0, .25); color: #fff; border: 0; border-radius: 8px; padding: 5px 10px; cursor: pointer; opacity: 0; }
+.cc:hover .del { opacity: 1; }
+.cc .bot .exp.old { color: #ffd2d2; }
+.empty { padding: 20px 0; }
+.tip { margin-top: 24px; }

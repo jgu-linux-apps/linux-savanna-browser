@@ -1,0 +1,97 @@
+# Savanna: plan kolejnych wersji
+
+Stan: 2026-11-28 (wersja 0.5.6). Przeglądarka jest tylko do Twojego użytku, dopóki nie będzie dopracowana.
+Kopiujemy układ, zachowanie i funkcje Safari. Nazwa, ikona i grafiki zostają nasze (bez logo i znaków Apple).
+Obecny wygląd Ci odpowiada, więc zmiany wyglądu idą dalej w kolejce.
+
+## Zrobione
+- **0.1.0–0.1.1**: silnik Chromium z Widevine, tarcza (Ghostery), tryb tylko HTTPS, GPC, blokada ciasteczek stron
+  trzecich, okna prywatne, zakładki z importem (Safari HTML, Brave, Chrome, Firefox…), ciemna ikona w docku, poprawione zamykanie kart.
+- **0.1.2**: wszystkie menu w stylu Aurora (jasne/ciemne), aktualizacje z poziomu przeglądarki (Ustawienia → Aktualizacje).
+
+## 0.2.x – tryb ciemny stron i hasła (zrobione)
+- **Tryb ciemny stron** (Dark Reader): ciemne tło dla stron bez własnego ciemnego motywu. Strony z własnym ciemnym motywem
+  zostają bez zmian. Tryby „Jak system / Zawsze / Wyłączony” w Ustawieniach, wyjątki dla stron w menu ⋯.
+- **Sejf haseł** zaszyfrowany kluczem z pęku kluczy GNOME.
+- **Import haseł**: bezpośrednio z Brave, Chrome, Chromium (Edge, Vivaldi); z CSV (Firefox, aplikacja Hasła na Macu, Chrome, Bitwarden…).
+- **Autouzupełnianie**: lista kont pod polem logowania, uzupełnienie po kliknięciu.
+- **„Zapisać hasło?”** po zalogowaniu (Zapisz / Nie teraz / Nigdy dla tej strony), także aktualizacja zmienionego hasła.
+- **Strona haseł** (⋯ → Hasła): wyszukiwanie, pokaż/kopiuj (po haśle systemowym), edycja, usuwanie, eksport do CSV.
+
+## 0.3.0 – iPhone, droga A (zrobione)
+- Import pliku „Safari Export….zip” z iPhone'a (iOS 18.2+): zakładki, hasła, historia; karty płatnicze pomijane;
+  przycisk „Przenieś plik ZIP do kosza” (plik zawiera hasła jawnym tekstem).
+- Eksport z Savanny do pliku ZIP w formacie Safari (zakładki, hasła) do importu na iPhonie.
+- Autouzupełnianie działa też w formularzach w rozwijanych panelach (fora itp.).
+
+## 0.3.1 – iCloud Drive (zrobione)
+- Logowanie Apple ID + 2FA (biblioteka z Linux iCloud Photos, hasło nie jest zapisywane), wykrywanie nowych plików
+  „Safari Export” w iCloud Drive → Pobrane co 30 min z powiadomieniem, import jednym kliknięciem i przeniesienie pliku
+  do „Ostatnio usuniętych”; eksport Savanny prosto do iCloud Drive.
+
+## 0.4.0 – hasła w pęku kluczy i profil Savanny (zrobione)
+- Każde hasło to osobny wpis w pęku kluczy GNOME (Seahorse: „Savanna: strona (użytkownik)”); automatyczne przeniesienie z 0.2/0.3.
+- Zaszyfrowany profil (zakładki, hasła, historia, ustawienia) z własnym hasłem profilu: kopia lokalna + iCloud Drive → Savanna,
+  automatycznie raz na dobę; przywracanie z iCloud albo z pliku (pusta Savanna = odtworzenie 1:1, inaczej scalenie).
+
+## 0.4.1–0.5.6 (zrobione)
+- Podmenu z opóźnieniem i obok menu; krótsze „Zakładki”.
+- Logowanie dwuetapowe (Google, Apple, Microsoft): podpowiedź przy samym e-mailu, hasło wpisuje się na następnym ekranie.
+- **Logowanie do Google działa** (oryginalny identyfikator Electrona na stronach Google/YouTube).
+- **YouTube działa** (naprawione wielokrotne wstrzykiwanie skryptów Ghostery).
+- **Karty płatnicze**: numer w pęku kluczy, bez CVV, uzupełnianie po haśle systemowym; w kopii profilu.
+- 0.5.3: odświeżanie po lewej, filmy w kartach otwartych w tle czekają, aż na nie przejdziesz; naprawiony błąd „reading 'stop'”.
+- 0.5.4: podpowiedź wpisywana od razu w pasku adresu (np. „you” → youtube.com, Enter otwiera), węższe pole adresu (rozszerza się przy pisaniu).
+- 0.5.5: jasna ikona bez białej otoczki (sama okrągła tarcza z kolorowym pierścieniem).
+- 0.5.6: jasna ikona na brzoskwiniowym kafelku (wariant A), kształt jak w całej serii.
+
+## 0.6 – codzienna wygoda (następne, proponowane)
+1. Historia (`savanna://history`) z wyszukiwaniem i usuwaniem; lista pobranych (`savanna://downloads`).
+2. Okienko przy ☆: nazwa i folder zakładki; pasek stanu z adresem linku pod kursorem.
+3. Ikona głośnika na karcie + wyciszanie jednym kliknięciem (jest), plus „Wycisz wszystkie inne karty”.
+4. Czytnik (Reader) w stylu Safari; obraz w obrazie dla filmów (przycisk przy filmie).
+5. Ukrywanie elementów na stronie (jak „Distraction Control” w Safari).
+6. Tarcza: polska lista filtrów, banery ciasteczek („annoyances”), ochrona przed phishingiem z otwartych list.
+
+## 0.6.x – dopracowanie haseł
+- **Generator silnych haseł** przy rejestracji (format jak w Safari: `abcd3f-ghijkl-mnop2q`).
+- **Ostrzeżenia**: powtarzane i słabe hasła, hasła z wycieków (sprawdzanie bez wysyłania hasła, metodą k-anonimowości
+  jak „Have I Been Pwned”, tylko za Twoją zgodą).
+- **Kody jednorazowe (2FA/TOTP)** zapisane przy koncie, jak w aplikacji Hasła (pole `OTPAuth` z eksportu Apple).
+- Bezpośredni import z Firefoksa (bez pliku CSV), jeśli nie ma hasła głównego.
+
+## 0.7 – Safari: układ i organizacja
+- Układ kart „Osobny” (obecny) i „Kompaktowy” (karty w jednym pasku z adresem), do wyboru.
+- Pasek boczny: zakładki, Lista Czytelnicza, grupy kart. Przegląd kart (siatka miniatur).
+- Grupy kart i profile (osobne ciasteczka, historia i hasła, np. „Prywatny” / „Praca”).
+- Strona startowa do ustawienia (kolejność sekcji, tło).
+
+## 0.8 – iPhone i system
+- „Wyślij na iPhone'a”: kod QR z adresem bieżącej strony.
+- Lista Czytelnicza z zapisem stron offline.
+- „Dodaj do Docka”: strona jako osobna aplikacja z własną ikoną.
+- Automatyczny import zakładek i haseł z wybranego folderu (np. eksportów z Maca w iCloud Drive).
+
+## Wydanie (gdy uznasz, że przeglądarka jest gotowa)
+- Repozytorium na GitHubie (zakładasz Ty), CI z wydaniami przez tag `vX.Y.Z`.
+- Podpisane repozytorium APT (`~/Projekty/jgu-apt`). Aktualizacje w przeglądarce przełączą się na nie.
+- Śledzenie wydań castLabs Electron, żeby szybko dostawać poprawki bezpieczeństwa Chromium.
+
+## Synchronizacja „na żywo” z iPhone'em – odłożona (decyzja 2026-11-24: zostaje jak jest)
+Możliwe drogi na później:
+1. Hasła na żywo przez Bitwarden/Vaultwarden (oficjalne API; na iPhonie autouzupełnianie Bitwardena).
+2. Zakładki/historia/karty przez CloudKit – eksperyment, najpierw tylko próba odczytu, ryzyko dla Apple ID
+   (odpada przy włączonej Zaawansowanej ochronie danych).
+3. „Wyślij na iPhone'a” (kod QR) – bez ryzyka.
+
+## Synchronizacja z iCloud (Safari na iPhonie): decyzja na później
+- Zakładki i hasła w iCloud są szyfrowane i Apple nie udostępnia ich innym programom (szczegóły w `FEASIBILITY.md`).
+- Jedyna znana droga to eksperymentalna (projekt `icloud-safari-rs`). Wymaga logowania jako „urządzenie Apple”,
+  kodu blokady iPhone'a i plików Apple z aplikacji na Androida. Grozi blokadą konta i niezgodnością z regulaminem.
+- Do tematu wracamy, gdy pojawi się stabilne rozwiązanie albo za Twoją osobną zgodą, jako eksperyment tylko do odczytu.
+
+## Zasady
+- Każda wersja: test w izolowanej sesji na fikcyjnych danych, nowa paczka w `~/Pobrane/apki_claude/linux-savanna-browser/`
+  (bez nadpisywania), do zainstalowania z poziomu przeglądarki.
+- Twoich prawdziwych haseł nigdy nie odczytuję ani nie importuję. Robisz to sam w przeglądarce.
+- Brak commitów i repozytorium, dopóki nie zdecydujesz inaczej.

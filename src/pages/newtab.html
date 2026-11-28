@@ -1,0 +1,27 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: savanna:">
+<title>New tab</title>
+<link rel="stylesheet" href="pages.css">
+<link rel="stylesheet" href="newtab.css">
+</head>
+<body>
+<div class="wrap">
+  <div class="hero">
+    <img src="savanna://res/icon-light.svg" class="logo light" alt="">
+    <img src="savanna://res/icon-dark.svg" class="logo dark" alt="">
+    <form id="sf"><input id="q" type="search" data-ph="addressPlaceholder" autocomplete="off"></form>
+  </div>
+  <h2 data-s="favorites">Favorites</h2>
+  <div id="fav" class="grid"></div>
+  <h2 id="freqh" data-s="frequentlyVisited" hidden>Frequently visited</h2>
+  <div id="freq" class="grid"></div>
+  <h2 data-s="privacyReport">Privacy report</h2>
+  <div class="card report"><svg viewBox="0 0 24 24"><path d="M12 3l7 3v5.5c0 4.4-3 8-7 9.5-4-1.5-7-5.1-7-9.5V6z"/></svg><div><b id="blocked">0</b><span id="since" class="muted"></span></div></div>
+</div>
+<script src="common.js"></script>
+<script src="newtab.js"></script>
+</body>
+</html>

@@ -1,0 +1,7 @@
+body { display: grid; place-items: center; min-height: 100vh; padding: 24px; }
+.box { max-width: 560px; padding: 34px 34px 28px; text-align: center; }
+.box h1 { font-size: 22px; margin: 14px 0 10px; }
+.big { width: 64px; height: 64px; fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-linecap: round; }
+.big.warn { stroke: #f59e0b; fill: rgba(245, 158, 11, .12); }
+.acts { display: flex; gap: 10px; justify-content: center; margin-top: 22px; flex-wrap: wrap; }
+#text { word-break: break-word; }

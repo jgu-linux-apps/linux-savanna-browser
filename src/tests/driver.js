@@ -1,0 +1,427 @@
+'use strict';
+// UI smoke test, loaded by main.js when SAVANNA_TEST_DRIVER is set. Writes screenshots + results to SAVANNA_TEST_OUT.
+const fs = require('fs');
+const path = require('path');
+const { app, nativeTheme } = require('electron');
+const OUT = process.env.SAVANNA_TEST_OUT;
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const log = [];
+const note = (k, v) => { log.push([k, v]); console.log('[test]', k, JSON.stringify(v)); };
+
+async function shot(w, name) {
+  await wait(700);
+  const chrome = await w.chrome.webContents.capturePage();
+  const tab = w.active ? await w.active.view.webContents.capturePage() : null;
+  fs.writeFileSync(path.join(OUT, name + '-chrome.png'), chrome.toPNG());
+  if (tab) fs.writeFileSync(path.join(OUT, name + '-tab.png'), tab.toPNG());
+}
+async function loaded(wc, ms = 15000) {
+  const t0 = Date.now();
+  while (wc.isLoading() && Date.now() - t0 < ms) await wait(150);
+  await wait(400);
+}
+
+module.exports = async (api) => {
+  app.on('render-process-gone', (_e, wc, d) => note('renderGone', [wc.getURL(), d.reason, d.exitCode]));
+  app.on('child-process-gone', (_e, d) => note('childGone', [d.type, d.reason, d.exitCode]));
+  try {
+    if (process.env.DBUS_SESSION_BUS_ADDRESS && /\/run\/user\/\d+\/bus/.test(process.env.DBUS_SESSION_BUS_ADDRESS)) throw new Error('refusing to run on the real session bus');
+    nativeTheme.themeSource = process.env.SAVANNA_THEME || 'light';
+    await wait(2500);
+    const w = [...api.wins][0];
+    note('tabs', w.tabs.length);
+    note('drm', api.drm());
+    // bookmarks: add a few and import the Safari fixture through the same path the page uses
+    api.bookmarks.add({ parentId: 'bar', title: 'Wikipedia', url: 'https://pl.wikipedia.org/' });
+    api.bookmarks.add({ parentId: 'bar', title: 'GitHub', url: 'https://github.com/' });
+    const imp = require('../importers');
+    const tree = imp.read({ kind: 'html', path: path.join(__dirname, 'fixtures', 'safari-export.html') });
+    note('importSafari', api.bookmarks.importTree({ label: { folder: 'Safari (test)', bar: 'Safari bar' }, items: tree.items, barItems: tree.barItems }));
+    await loaded(w.active.view.webContents);
+    await shot(w, '01-newtab');
+    w.addTab('savanna://bookmarks/');
+    await loaded(w.active.view.webContents);
+    await shot(w, '02-bookmarks');
+    w.addTab('savanna://settings/');
+    await loaded(w.active.view.webContents);
+    await shot(w, '03-settings');
+    w.addTab('https://example.com/?utm_source=test&fbclid=abc&id=7');
+    await loaded(w.active.view.webContents);
+    note('strippedUrl', w.active.view.webContents.getURL());
+    const ex = w.active.view.webContents;
+    for (let i = 0; i < 40 && !api.shield.info(ex.id, ex.getURL()).available; i++) await wait(500);
+    await ex.executeJavaScript(`(() => {
+      for (const src of ['https://www.googletagmanager.com/gtag/js?id=G-TEST', 'https://www.google-analytics.com/analytics.js',
+                         'https://securepubads.g.doubleclick.net/tag/js/gpt.js']) {
+        const s = document.createElement('script'); s.src = src; document.head.appendChild(s);
+      }
+      const im = new Image(); im.src = 'https://ad.doubleclick.net/ddm/ad/test'; document.body.appendChild(im);
+    })()`);
+    await wait(2500);
+    const si = api.shield.info(ex.id, ex.getURL());
+    note('shield', { available: si.available, error: si.error, count: si.count, hosts: si.hosts.map((h) => h[0]) });
+    const leaked = await ex.executeJavaScript('typeof window.ga + "/" + typeof window.googletag');
+    note('trackerGlobals', leaked);
+    w.pushState();
+    await wait(300);
+    await w.chrome.webContents.executeJavaScript("document.getElementById('shieldbtn').click()");
+    await wait(900);
+    fs.writeFileSync(path.join(OUT, '07-shieldpop-chrome.png'), (await w.chrome.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(OUT, '07-shieldpop-tab.png'), (await ex.capturePage()).toPNG());
+    await w.chrome.webContents.executeJavaScript("document.getElementById('backdrop').dispatchEvent(new MouseEvent('mousedown'))");
+    await wait(300);
+    await shot(w, '04-example');
+    w.addTab('http://neverssl.com/');
+    await loaded(w.active.view.webContents, 20000);
+    note('httpUpgrade', w.active.view.webContents.getURL());
+    await shot(w, '05-https-only');
+    const gpc = await w.tabs[3].view.webContents.executeJavaScript('[navigator.globalPrivacyControl, navigator.hardwareConcurrency, document.createElement("canvas").toDataURL().length]');
+    note('pagePatches', gpc);
+    const eme = await w.tabs[3].view.webContents.executeJavaScript(`navigator.requestMediaKeySystemAccess('com.widevine.alpha', [{
+      initDataTypes: ['cenc'], videoCapabilities: [{ contentType: 'video/mp4; codecs="avc1.42E01E"' }] }]).then(a => a.keySystem, e => 'ERR ' + e.name)`);
+    note('widevineEME', eme);
+    // close a background tab with a real mouse click on its × button
+    const before = w.tabs.length;
+    const r = await w.chrome.webContents.executeJavaScript(`(() => { const b = document.querySelectorAll('.tab .x')[1].getBoundingClientRect();
+      return [Math.round(b.left + b.width / 2), Math.round(b.top + b.height / 2)]; })()`);
+    for (const type of ['mouseMove', 'mouseDown', 'mouseUp']) {
+      w.chrome.webContents.sendInputEvent({ type, x: r[0], y: r[1], button: 'left', clickCount: 1 });
+      await wait(120);
+    }
+    await wait(600);
+    note('closeByClick', [before, w.tabs.length]);
+    // and the active tab
+    const r2 = await w.chrome.webContents.executeJavaScript(`(() => { const b = document.querySelector('.tab.active .x').getBoundingClientRect();
+      return [Math.round(b.left + b.width / 2), Math.round(b.top + b.height / 2)]; })()`);
+    for (const type of ['mouseMove', 'mouseDown', 'mouseUp']) {
+      w.chrome.webContents.sendInputEvent({ type, x: r2[0], y: r2[1], button: 'left', clickCount: 1 });
+      await wait(120);
+    }
+    await wait(600);
+    note('closeActiveByClick', [before - 1, w.tabs.length]);
+    // Aurora menus: main menu and a page context menu
+    await w.chrome.webContents.executeJavaScript("document.getElementById('menu').click()");
+    await wait(800);
+    fs.writeFileSync(path.join(OUT, '08-menu-chrome.png'), (await w.chrome.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(OUT, '08-menu-tab.png'), (await w.active.view.webContents.capturePage()).toPNG());
+    note('mainMenuRows', await w.chrome.webContents.executeJavaScript("document.querySelectorAll('.menu .mi').length"));
+    // passing over "Bookmarks" must not open its submenu; resting on it must, beside the menu
+    const cw = w.chrome.webContents;
+    const bmRow = await cw.executeJavaScript("(() => { const r = [...document.querySelectorAll('.menu .mi.sub')][0].getBoundingClientRect(); return [r.left + 40, r.top + r.height / 2, r.height]; })()");
+    cw.sendInputEvent({ type: 'mouseMove', x: Math.round(bmRow[0]), y: Math.round(bmRow[1]) }); await wait(80);
+    cw.sendInputEvent({ type: 'mouseMove', x: Math.round(bmRow[0]), y: Math.round(bmRow[1] + bmRow[2] * 2) }); await wait(400);
+    const passed = await cw.executeJavaScript("document.querySelectorAll('.menu').length");
+    cw.sendInputEvent({ type: 'mouseMove', x: Math.round(bmRow[0]), y: Math.round(bmRow[1]) }); await wait(500);
+    const rested = await cw.executeJavaScript(`(() => { const ms = [...document.querySelectorAll('.menu')]; if (ms.length < 2) return [ms.length]; const a = ms[0].getBoundingClientRect(), b = ms[1].getBoundingClientRect();
+      return [ms.length, b.right <= a.left + 3 || b.left >= a.right - 3, ms[1].querySelectorAll('.mi').length]; })()`);
+    note('submenuHover', { menusAfterPassing: passed, afterResting: rested });
+    fs.writeFileSync(path.join(OUT, '08b-submenu-chrome.png'), (await cw.capturePage()).toPNG());
+    await w.chrome.webContents.executeJavaScript("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
+    await wait(400);
+    note('menuClosed', await w.chrome.webContents.executeJavaScript("document.querySelectorAll('.menu').length === 0"));
+    w.activate(w.tabs.find((x) => x.view.webContents.getURL().includes('example.com')) || w.active);
+    await wait(500);
+    const pv = w.active.view.webContents;
+    for (const type of ['mouseDown', 'mouseUp']) { pv.sendInputEvent({ type, x: 300, y: 300, button: 'right', clickCount: 1 }); await wait(150); }
+    await wait(800);
+    fs.writeFileSync(path.join(OUT, '09-ctx-chrome.png'), (await w.chrome.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(OUT, '09-ctx-tab.png'), (await pv.capturePage()).toPNG());
+    note('ctxMenuRows', await w.chrome.webContents.executeJavaScript("document.querySelectorAll('.menu .mi').length"));
+    // pick "Reload" via keyboard-free click on the row
+    const picked = await w.chrome.webContents.executeJavaScript(`(() => { const r = [...document.querySelectorAll('.menu .mi')].find((x) => /Odśwież|Reload/.test(x.textContent));
+      if (!r) return false; r.dispatchEvent(new MouseEvent('mouseup', { button: 0 })); return true; })()`);
+    await wait(600);
+    note('ctxPick', [picked, await w.chrome.webContents.executeJavaScript("document.querySelectorAll('.menu').length")]);
+    // updates: fake packages in a private folder (never installed by the test)
+    const { execFileSync } = require('child_process');
+    const upd = path.join(OUT, 'updates'); fs.mkdirSync(upd, { recursive: true });
+    const fake = (pkgName, ver, file) => {
+      const d = path.join(OUT, 'fake-' + ver); fs.mkdirSync(path.join(d, 'DEBIAN'), { recursive: true });
+      fs.writeFileSync(path.join(d, 'DEBIAN', 'control'), `Package: ${pkgName}\nVersion: ${ver}\nArchitecture: amd64\nMaintainer: JGu <x@example.invalid>\nDescription: test\n`);
+      execFileSync('dpkg-deb', ['--root-owner-group', '--build', d, path.join(upd, file)]);
+    };
+    fake('linux-savanna-browser', '9.9.9', 'linux-savanna-browser_9.9.9_amd64.deb');
+    fake('something-else', '9.9.10', 'linux-savanna-browser_9.9.10_amd64.deb');   // wrong package inside: must be skipped
+    process.env.SAVANNA_UPDATE_DIR = upd;
+    const u = await api.checkUpdates();
+    note('updateCheck', { latest: u.latest && u.latest.version, source: u.latest && u.latest.source, error: u.error });
+    w.addTab('savanna://settings/#updates');
+    await loaded(w.active.view.webContents);
+    await wait(800);
+    await shot(w, '10-updates');
+    const trim = () => { for (const x of [...w.tabs]) if (x !== w.active) w.closeTab(x); };
+    trim();
+    // dark mode for pages: a white page and a natively dark page from a local server
+    const http = require('http');
+    const pages = {
+      '/light': '<!doctype html><title>Light</title><body style="background:#fff;color:#111;font:20px sans-serif"><h1>Zaloguj się</h1><form><input name=email placeholder=Email><input type=password name=pw placeholder="Hasło"><button>Zaloguj</button></form></body>',
+      // forum-style login: the form sits in a dropdown panel that closes on any mousedown outside it
+      '/panel': `<!doctype html><title>Panel</title><body style="background:#222;color:#ddd;font:14px sans-serif">
+        <div id="panel" style="position:absolute;right:20px;top:40px;width:320px;padding:16px;background:#111;transform:translateZ(0)">
+        <form><input type="text" name="username" placeholder="User Name" style="width:280px"><br>
+        <input type="password" name="password" style="width:280px"><br><button type="button">Log in</button></form></div>
+        <script>document.addEventListener('mousedown', (e) => { if (!document.getElementById('panel').contains(e.target)) document.getElementById('panel').style.display = 'none'; });</script></body>`,
+      // Google-style two-step login: e-mail first (field focused by the page, hidden password helper), password on the next page
+      '/step1': '<!doctype html><title>Step 1</title><form action="/step2"><input type="email" name="identifier" autofocus><input type="password" name="hiddenPassword" aria-hidden="true" tabindex="-1" style="position:absolute;left:-9999px"><button>Dalej</button></form>',
+      '/step2': '<!doctype html><title>Step 2</title><form><input type="password" name="Passwd"><button type="button">Dalej</button></form>',
+      '/pay': '<!doctype html><title>Pay</title><form><input autocomplete="cc-name" name="holder"><input autocomplete="cc-number" name="ccnum" inputmode="numeric"><input autocomplete="cc-exp" name="exp" maxlength="5"><input autocomplete="cc-csc" name="cvc"><button type="button">Zapłać</button></form>',
+      '/media': '<!doctype html><title>Media</title><audio id=a muted loop autoplay src="data:audio/wav;base64,UklGRqQ+AABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YYA+AACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA"></audio><script>window.__r="pending";document.getElementById("a").play().then(()=>{window.__r="played"},(e)=>{window.__r="err:"+e.name})</script>',
+      '/dark': '<!doctype html><title>Dark</title><meta name="color-scheme" content="dark light"><body style="background:#202124;color:#eee"><h1>Native dark</h1></body>',
+    };
+    const srv = http.createServer((q, s) => {
+      if (q.url.startsWith('/dl/') && api.testZip) {   // like downloading the export from icloud.com
+        s.setHeader('content-type', 'application/zip');
+        s.setHeader('content-disposition', 'attachment; filename="Safari Export 2026-11-25.zip"');
+        return s.end(fs.readFileSync(api.testZip));
+      }
+      s.setHeader('content-type', 'text/html; charset=utf-8'); s.end(pages[q.url.split('?')[0]] || 'x');
+    });
+    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    api.testServer = srv;
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    api.testBase = base;
+    const bgOf = (wc) => wc.executeJavaScript('getComputedStyle(document.body).backgroundColor');
+    w.addTab(base + '/light'); await loaded(w.active.view.webContents); await wait(1500);
+    const lightTab = w.active.view.webContents;
+    note('darkOnWhitePage', await bgOf(lightTab));
+    await shot(w, '11-dark-light-page');
+    w.addTab(base + '/dark'); await loaded(w.active.view.webContents); await wait(1800);
+    note('nativeDarkPage', [await bgOf(w.active.view.webContents), await w.active.view.webContents.executeJavaScript("document.querySelectorAll('style.darkreader').length")]);
+    w.activate(w.tabs.find((x) => x.view.webContents === lightTab));
+    api.toggleDark(w); await wait(1200);
+    note('afterSiteToggleOff', await bgOf(lightTab));
+    api.toggleDark(w); await wait(1200);
+    note('afterSiteToggleOn', await bgOf(lightTab));
+
+    trim();
+    // passwords: import from a fake Brave profile (isolated HOME), autofill with a real click, offer to save
+    const crypto = require('crypto');
+    const pwi = require('../pwimport');
+    const bdir = path.join(process.env.HOME, '.config/BraveSoftware/Brave-Browser/Default');
+    fs.mkdirSync(bdir, { recursive: true });
+    const encv11 = (t) => {
+      const c = crypto.createCipheriv('aes-128-cbc', pwi.deriveKey(process.env.SAVANNA_TEST_KEYRING_PW), Buffer.alloc(16, ' '));
+      return Buffer.concat([Buffer.from('v11'), c.update(t, 'utf8'), c.final()]);
+    };
+    const { DatabaseSync } = require('node:sqlite');
+    const ldb = new DatabaseSync(path.join(bdir, 'Login Data'));
+    ldb.exec('CREATE TABLE logins (origin_url TEXT, username_value TEXT, password_value BLOB, signon_realm TEXT, date_created INTEGER, blacklisted_by_user INTEGER)');
+    ldb.prepare('INSERT INTO logins VALUES (?,?,?,?,?,?)').run(base + '/light', 'anna@example.com', encv11('Test-Haslo-1'), base + '/', 13350000000000000n, 0);
+    ldb.prepare('INSERT INTO logins VALUES (?,?,?,?,?,?)').run('https://other.example/', 'x', encv11('y'), 'https://other.example/', 0, 0);
+    ldb.close();
+    w.addTab('savanna://passwords/'); await loaded(w.active.view.webContents); await wait(800);
+    const pg = w.active.view.webContents;
+    note('pwImport', await pg.executeJavaScript("savanna.call('pwimport:sources').then((s) => savanna.call('pwimport:run', 0).then((r) => [s.length, s[0].count, r]))"));
+    await wait(600);
+    await shot(w, '12-passwords');
+    w.addTab(base + '/light'); await loaded(w.active.view.webContents); await wait(800);
+    const lp = w.active.view.webContents;
+    const rect = await lp.executeJavaScript("(() => { const i = document.querySelector('input[name=email]'); i.focus(); const r = i.getBoundingClientRect(); return [r.left, r.bottom]; })()");
+    await wait(700);
+    await shot(w, '13-autofill-list');
+    const click = async (wc, x, y) => {
+      for (const type of ['mouseMove', 'mouseDown', 'mouseUp']) { wc.sendInputEvent({ type, x: Math.round(x), y: Math.round(y), button: 'left', clickCount: 1 }); await wait(120); }
+    };
+    note('listOpen', await lp.executeJavaScript("!!document.querySelector('savanna-autofill')"));
+    await click(lp, rect[0] + 60, rect[1] + 38);
+    await wait(300);
+    await shot(w, '13b-autofill-glow');
+    note('autofilled', await lp.executeJavaScript("[document.querySelector('input[name=email]').value, document.querySelector('input[name=pw]').value]"));
+    // the page moves focus to the password field after filling: the list must not come back
+    await lp.executeJavaScript("document.querySelector('input[name=pw]').focus()");
+    await wait(700);
+    note('listAfterFill', await lp.executeJavaScript("!!document.querySelector('savanna-autofill')"));
+    // Google sign-in page: Firefox identity there (only reads the page, nothing is typed)
+    w.addTab('https://accounts.google.com/'); await loaded(w.active.view.webContents, 20000); await wait(800);
+    const g = w.active.view.webContents;
+    note('googleSignInUa', await g.executeJavaScript("[navigator.userAgent.includes('Electron/'), typeof navigator.userAgentData, (navigator.userAgentData && navigator.userAgentData.brands.map((b) => b.brand).join('|')) || '', navigator.globalPrivacyControl === true, location.hostname]").catch((e) => String(e)));
+    g.loadURL('https://example.com/'); await loaded(g); await wait(500);
+    note('uaElsewhere', await g.executeJavaScript("[navigator.userAgent.includes('Chrome/'), navigator.userAgent.includes('Electron')]"));
+    w.closeTab(w.active);
+    // media: a never-shown background tab waits; a foreground tab plays at once
+    const fg = w.addTab(base + '/media'); await loaded(fg.view.webContents); await wait(1200);
+    const fgPlaying = await fg.view.webContents.executeJavaScript("window.__r");
+    const bg = w.addTab(base + '/media', { background: true }); await loaded(bg.view.webContents); await wait(1500);
+    const bgBefore = await bg.view.webContents.executeJavaScript("window.__r");
+    w.activate(bg); await wait(1200);
+    const bgAfter = await bg.view.webContents.executeJavaScript("window.__r");
+    note('mediaDeferral', { foregroundPlays: fgPlaying, backgroundBeforeShown: bgBefore, backgroundAfterShown: bgAfter });
+    w.closeTab(bg); w.closeTab(fg);
+    // payment card (official test number 4111 1111 1111 1111): list on the number field, fill without CVV
+    await api.cards.add({ number: '4111 1111 1111 1111', holder: 'JAN TESTOWY', expMonth: 7, expYear: 2031, nickname: 'Test' });
+    w.addTab(base + '/pay'); await loaded(w.active.view.webContents); await wait(900);
+    const pay = w.active.view.webContents;
+    const pr2 = await pay.executeJavaScript("(() => { const i = document.querySelector('input[name=ccnum]'); i.focus(); const r = i.getBoundingClientRect(); return [r.left, r.bottom]; })()");
+    await wait(700);
+    note('cardList', await pay.executeJavaScript("!!document.querySelector('savanna-autofill')"));
+    await shot(w, '19-card-list');
+    await click(pay, pr2[0] + 60, pr2[1] + 34);
+    await wait(900);
+    note('cardFilled', await pay.executeJavaScript("['holder','ccnum','exp','cvc'].map((n) => document.querySelector('input[name=' + n + ']').value).concat(document.activeElement.name)"));
+    const cardsFile = fs.readFileSync(path.join(process.env.SAVANNA_PROFILE, 'cards.json'), 'utf8');
+    note('cardFileClean', [!cardsFile.includes('4111111111111111'), cardsFile.includes('"last4":"1111"')]);
+    w.closeTab(w.active);
+    // two-step login: list on the pre-focused e-mail field, the password is filled on the next page
+    w.addTab(base + '/step1'); await loaded(w.active.view.webContents); await wait(1200);
+    const s1 = w.active.view.webContents;
+    note('step1List', await s1.executeJavaScript("!!document.querySelector('savanna-autofill')"));
+    const s1r = await s1.executeJavaScript("(() => { const r = document.querySelector('input[name=identifier]').getBoundingClientRect(); return [r.left, r.bottom]; })()");
+    await click(s1, s1r[0] + 60, s1r[1] + 38);
+    await wait(500);
+    const chosenUser = await s1.executeJavaScript("document.querySelector('input[name=identifier]').value");
+    const btn = await s1.executeJavaScript("(() => { const r = document.querySelector('button').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()");
+    await click(s1, btn[0], btn[1]);
+    await loaded(s1); await wait(1500);
+    const chosenEntry = api.passwords.list().find((x) => x.username === chosenUser);
+    const expected = chosenEntry ? await api.passwords.reveal(chosenEntry.id) : null;
+    note('step2Filled', [chosenUser, s1.getURL().includes('/step2'), (await s1.executeJavaScript("document.querySelector('input[name=Passwd]').value")) === expected && !!expected]);
+    w.closeTab(w.active);
+    // the same login inside a dropdown panel that closes on outside clicks
+    api.passwords.add({ origin: base, username: 'forum-user', password: 'Forum-Pass-3' });
+    w.addTab(base + '/panel'); await loaded(w.active.view.webContents); await wait(800);
+    const pp = w.active.view.webContents;
+    const pr = await pp.executeJavaScript("(() => { const i = document.querySelector('input[name=username]'); i.focus(); const r = i.getBoundingClientRect(); return [r.left, r.bottom]; })()");
+    await wait(700);
+    await shot(w, '15-panel-list');
+    const rowPos = await pp.executeJavaScript("(() => { const h = document.querySelector('savanna-autofill'); if (!h) return null; const r = h.getBoundingClientRect(); return [r.left, r.top, r.height]; })()");
+    note('panelListBox', rowPos);
+    // rows: header ~18px, then 28px rows; pick the row of forum-user (sorted: same origin, most recently used first)
+    await click(pp, pr[0] + 60, rowPos ? rowPos[1] + 4 + 18 + 14 : pr[1] + 38);
+    await wait(700);
+    note('panelFilled', await pp.executeJavaScript("[document.getElementById('panel').style.display, document.querySelector('input[name=username]').value, document.querySelector('input[name=password]').value.length]"));
+    w.activate(w.tabs.find((x) => x.view.webContents === lp));
+    await wait(300);
+    // iPhone: Safari Export ZIP (fake) -> bookmarks, passwords, history
+    const zipPath = path.join(OUT, 'Safari Export 2026-11-23.zip');
+    require('child_process').execFileSync('python3', ['-c', `
+import zipfile, json, sys
+z = zipfile.ZipFile(sys.argv[1], 'w', zipfile.ZIP_DEFLATED)
+z.writestr('Safari Export/Bookmarks.html', '<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><p><DT><H3 id="BookmarksBar">Favorites</H3><DL><p><DT><A HREF="https://iphone-fav.example/">iPhone Fav</A></DL><p><DT><H3>Z iPhone</H3><DL><p><DT><A HREF="https://iphone-other.example/">Other</A></DL><p></DL>')
+z.writestr('Safari Export/Passwords.csv', 'Title,URL,Username,Password,Notes,OTPAuth\\nx,https://iphone-login.example,ola@icloud.example,Ip-Haslo-9,,\\n')
+z.writestr('Safari Export/History.json', json.dumps({"history": [{"url": "https://iphone-history.example/", "title": "H", "time_usec": 1763900000000000, "visit_count": 2}]}))
+z.writestr('Safari Export/PaymentCards.json', '{"payment_cards": []}')
+z.close()`, zipPath]);
+    process.env.SAVANNA_TEST_IPHONE_ZIP = zipPath;
+    api.testZip = zipPath;
+    // already in Downloads -> listed on the page
+    fs.mkdirSync(app.getPath('downloads'), { recursive: true });
+    fs.copyFileSync(zipPath, path.join(app.getPath('downloads'), 'Safari Export 2026-11-24.zip'));
+    w.addTab('savanna://iphone/'); await loaded(w.active.view.webContents); await wait(600);
+    const ip = w.active.view.webContents;
+    await ip.executeJavaScript("document.getElementById('choose').click()"); await wait(800);
+    note('localExports', await ip.executeJavaScript("[!document.getElementById('local').hidden, document.getElementById('localList').textContent]"));
+    // a fresh download of a Safari export opens the import right away
+    const tabsBefore = w.tabs.length;
+    ip.downloadURL(base + '/dl/export');
+    await wait(2500);
+    const opened = w.tabs.length > tabsBefore ? w.active.view.webContents : null;
+    note('downloadOffer', opened ? [opened.getURL().replace(/\?.*/, ''), await opened.executeJavaScript("!document.getElementById('found').hidden && document.getElementById('foundTitle').textContent")] : 'no tab');
+    if (opened) { w.closeTab(w.active); w.activate(w.tabs.find((x) => x.view.webContents === ip)); await wait(300); }
+    note('iphoneFound', await ip.executeJavaScript("[document.getElementById('l-bm').textContent, document.getElementById('l-pw').textContent, document.getElementById('l-hi').textContent]"));
+    await ip.executeJavaScript("document.getElementById('import').click()"); await wait(1000);
+    note('iphoneResult', await ip.executeJavaScript("document.getElementById('resText').textContent"));
+    note('iphoneVault', api.passwords.list().filter((x) => x.source === 'iPhone').map((x) => [x.origin, x.username]));
+    process.env.SAVANNA_TEST_EXPORT_ZIP = path.join(OUT, 'Savanna Export test.zip');
+    await ip.executeJavaScript("document.getElementById('e-pw').checked = true; document.getElementById('export').click()"); await wait(1000);
+    const back = require('../safariExport').read(process.env.SAVANNA_TEST_EXPORT_ZIP);
+    note('iphoneExportRoundtrip', [require('../safariExport').count(back), back.passwords.some((p) => p.username === 'ola@icloud.example' && p.password === 'Ip-Haslo-9')]);
+    await shot(w, '16-iphone');
+    // iCloud Drive (mock): log in with 2FA, find the export, import it and move it to Recently Deleted
+    const mockDl = path.join(process.env.SAVANNA_ICLOUD_MOCK, 'Downloads');
+    fs.mkdirSync(mockDl, { recursive: true });
+    fs.copyFileSync(zipPath, path.join(mockDl, 'Safari Export 2026-11-24.zip'));
+    await ip.executeJavaScript("location.reload()"); await loaded(ip); await wait(800);
+    await ip.executeJavaScript("document.getElementById('ic-id').value = 'me@example.com'; document.getElementById('ic-pw').value = 'mock-pass'; document.getElementById('ic-connect').click()");
+    await wait(1500);
+    note('icloud2fa', await ip.executeJavaScript("!document.getElementById('ic-2fa').hidden"));
+    await ip.executeJavaScript("document.getElementById('ic-code').value = '123456'; document.getElementById('ic-verify').click()");
+    await wait(2000);
+    note('icloudReady', await ip.executeJavaScript("[!document.getElementById('ic-ready').hidden, document.getElementById('ic-who').textContent, document.getElementById('ic-files').textContent]"));
+    await shot(w, '17-icloud');
+    await ip.executeJavaScript("document.querySelector('#ic-files .btn').click()"); await wait(1500);
+    note('icloudFound', await ip.executeJavaScript("[document.getElementById('l-pw').textContent, !document.getElementById('cloudDel').hidden]"));
+    await ip.executeJavaScript("document.getElementById('import').click()"); await wait(2000);
+    note('icloudImport', [await ip.executeJavaScript("document.getElementById('resText').textContent"),
+      fs.existsSync(path.join(process.env.SAVANNA_ICLOUD_MOCK, '.Trash', 'Safari Export 2026-11-24.zip')),
+      fs.readdirSync(path.join(process.env.XDG_CACHE_HOME, 'linux-savanna-browser', 'icloud')).length]);
+
+    // Savanna profile: encrypted backup to (mock) iCloud Drive, lose data, restore
+    w.addTab('savanna://settings/#profile'); await loaded(w.active.view.webContents); await wait(800);
+    const sp = w.active.view.webContents;
+    await sp.executeJavaScript("document.getElementById('p-pw').value = 'test-profil-123'; document.getElementById('p-pw2').value = 'test-profil-123'; document.getElementById('p-setup').click()");
+    await wait(4000);
+    const mockProfile = path.join(process.env.SAVANNA_ICLOUD_MOCK, 'Savanna', 'Savanna Profile.savanna');
+    note('profileBackup', [await sp.executeJavaScript("document.getElementById('p-msg').textContent"), fs.existsSync(mockProfile),
+      fs.readFileSync(mockProfile).includes(Buffer.from('Test-Haslo-1'))]);
+    await shot(w, '18-profile');
+    const anna = api.passwords.list().find((x) => x.username === 'anna@example.com');
+    await api.passwords.remove(anna.id);
+    const wiki = api.bookmarks.get().bar.children.find((x) => x.title === 'Wikipedia');
+    api.bookmarks.remove(wiki.id);
+    await sp.executeJavaScript("document.getElementById('r-icloud').click()"); await wait(1500);
+    await sp.executeJavaScript("document.getElementById('r-pw').value = 'zle-haslo-123'; document.getElementById('r-open').click()"); await wait(2500);
+    const wrong = await sp.executeJavaScript("document.getElementById('p-msg').textContent");
+    await sp.executeJavaScript("document.getElementById('r-pw').value = 'test-profil-123'; document.getElementById('r-open').click()"); await wait(2500);
+    const contents = await sp.executeJavaScript("document.getElementById('r-contents').textContent");
+    await sp.executeJavaScript("document.getElementById('r-go').click()"); await wait(2500);
+    note('profileRestore', [wrong, contents, await sp.executeJavaScript("document.getElementById('p-msg').textContent"),
+      api.passwords.list().some((x) => x.username === 'anna@example.com'),
+      JSON.stringify(api.bookmarks.get()).includes('pl.wikipedia.org')]);
+    const annaBack = api.passwords.list().find((x) => x.username === 'anna@example.com');
+    note('profileCards', api.cards.list().map((c) => c.last4));
+    note('profilePasswordValue', annaBack ? (await api.passwords.reveal(annaBack.id)) === 'Test-Haslo-1' : false);
+    w.closeTab(w.active);
+    w.closeTab(w.active);
+    w.activate(w.tabs.find((x) => x.view.webContents === lp));
+    await wait(300);
+    // a new login on the same page -> "save password?\"
+    const bpos = await lp.executeJavaScript(`(() => {
+      document.querySelector('input[name=email]').value = 'jan@example.com';
+      document.querySelector('input[name=pw]').value = 'Nowe-Haslo-2';
+      const b = document.querySelector('button').getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; })()`);
+    await click(lp, bpos[0], bpos[1]);
+    await loaded(lp); await wait(900);
+    fs.writeFileSync(path.join(OUT, '14-saveprompt-chrome.png'), (await w.chrome.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(OUT, '14-saveprompt-tab.png'), (await lp.capturePage()).toPNG());
+    note('promptShown', await w.chrome.webContents.executeJavaScript("!document.getElementById('pwpop').hidden && document.getElementById('pwpop').textContent"));
+    await w.chrome.webContents.executeJavaScript("document.querySelector('#pwpop .pbtn.primary').click()");
+    await wait(500);
+    note('vault', api.passwords.list().map((x) => [x.origin.replace(base, 'BASE'), x.username, x.source]));
+    note('promptHidden', await w.chrome.webContents.executeJavaScript("document.getElementById('pwpop').hidden"));
+    w.ui('focusAddress');
+    await shot(w, '06-focus');
+    // inline completion: typing "wik" completes the Wikipedia bookmark inside the field, Enter opens it
+    const cw2 = w.chrome.webContents;
+    cw2.focus(); await wait(200);
+    for (const ch of 'wik') { cw2.sendInputEvent({ type: 'char', keyCode: ch }); await wait(250); }
+    await wait(500);
+    const ac = await cw2.executeJavaScript(`(() => { const a = document.getElementById('address');
+      const h = document.getElementById('inlinehint'); const first = document.querySelector('#suggest .sg');
+      return { value: a.value, sel: [a.selectionStart, a.selectionEnd], hint: h.hidden ? '' : h.textContent,
+        first: first ? first.textContent : '', firstSel: !!(first && first.classList.contains('sel')),
+        pill: Math.round(document.getElementById('pill').getBoundingClientRect().width) }; })()`);
+    note('inlineCompletion', ac);
+    note('inlineOk', ac.value === 'wikipedia.org' && ac.sel[0] === 3 && ac.sel[1] === 13 && ac.hint.includes('pl.wikipedia.org') && ac.first.includes('pl.wikipedia.org') && ac.firstSel);
+    await shot(w, '20-inline');
+    for (const type of ['keyDown', 'keyUp']) { cw2.sendInputEvent({ type, keyCode: 'Return' }); await wait(80); }
+    await wait(1500);
+    await loaded(w.active.view.webContents, 15000);
+    const wurl = w.active.errorFor || w.active.view.webContents.getURL();
+    note('inlineEnter', wurl);
+    note('inlineEnterOk', /^https:\/\/pl\.wikipedia\.org\//.test(wurl));
+    await shot(w, '21-inline-enter');
+    const pw = await cw2.executeJavaScript("Math.round(document.getElementById('pill').getBoundingClientRect().width)");
+    note('pillWidth', { idle: pw, editing: ac.pill });
+    const b0 = w.base.getBounds();
+    w.base.setBounds({ x: b0.x, y: b0.y, width: 640, height: b0.height }); await wait(900);
+    note('pillNarrow', await cw2.executeJavaScript("Math.round(document.getElementById('pill').getBoundingClientRect().width)"));
+    await shot(w, '22-narrow');
+    w.base.setBounds(b0); await wait(500);
+    note('ok', true);
+  } catch (e) {
+    note('error', String(e && e.stack || e));
+  } finally {
+    fs.writeFileSync(path.join(OUT, 'result.json'), JSON.stringify(log, null, 1));
+    app.quit();
+  }
+};

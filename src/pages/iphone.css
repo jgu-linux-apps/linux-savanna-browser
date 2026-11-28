@@ -1,0 +1,19 @@
+.steps { padding: 8px 18px 16px; margin-top: 18px; }
+.step { display: flex; gap: 14px; align-items: flex-start; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.step b { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; flex: none; color: #fff;
+  background: linear-gradient(135deg, var(--accent), var(--accent2)); font-size: 13px; }
+.act { padding-top: 14px; display: flex; gap: 10px; }
+.box { padding: 16px 18px; margin-top: 16px; display: flex; flex-direction: column; gap: 10px; }
+.ft { font-weight: 600; }
+label { display: flex; align-items: center; gap: 10px; }
+label input { width: 18px; height: 18px; accent-color: var(--accent); }
+.warnline { color: #f59e0b; font-size: 13px; }
+#err { margin-top: 12px; }
+
+.row2 { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.row2 input { flex: 1 1 180px; }
+.row2 .who { flex: 1; font-weight: 500; }
+.icf { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
+.icf .n { flex: 1; }
+.lf { margin-top: 14px; }
+#local .icf .btn { padding: 6px 12px; }

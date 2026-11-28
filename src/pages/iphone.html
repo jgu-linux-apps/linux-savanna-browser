@@ -1,0 +1,70 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:">
+<title>iPhone</title>
+<link rel="stylesheet" href="pages.css">
+<link rel="stylesheet" href="iphone.css">
+</head>
+<body>
+<div class="wrap">
+  <h1 data-s="ipTitle">iPhone and Safari</h1>
+  <p class="muted" data-s="ipIntro"></p>
+  <h2 id="icloud" data-s="icTitle">iCloud Drive</h2>
+  <div class="card box" id="icbox">
+    <div class="muted" data-s="icIntro"></div>
+    <div id="ic-na" class="err small" data-s="icNeedsPhotos" hidden></div>
+    <div id="ic-login" hidden>
+      <div class="row2"><input id="ic-id" type="text" data-ph="icAppleId" autocomplete="username"><input id="ic-pw" type="password" data-ph="icPassword" autocomplete="off"><button id="ic-connect" class="btn primary" data-s="icConnect">Connect</button></div>
+      <div class="muted small" data-s="icPwHint"></div>
+    </div>
+    <div id="ic-2fa" hidden><div class="row2"><input id="ic-code" type="text" inputmode="numeric" maxlength="6" data-ph="icCode"><button id="ic-verify" class="btn primary" data-s="icVerify">OK</button></div></div>
+    <div id="ic-ready" hidden>
+      <div class="row2"><span id="ic-who" class="who"></span><button id="ic-check" class="btn" data-s="icCheck">Check</button><button id="ic-logout" class="btn" data-s="icLogout">Log out</button></div>
+      <label><input type="checkbox" id="ic-auto"> <span data-s="icAuto"></span></label>
+      <div id="ic-files"></div>
+    </div>
+    <div id="ic-msg" class="small"></div>
+  </div>
+
+  <div class="card steps" id="manual">
+    <div class="step"><b>1</b><span data-s="ipStep1"></span></div>
+    <div class="step"><b>2</b><span data-s="ipStep2"></span></div>
+    <div class="step"><b>3</b><span data-s="ipStep3"></span></div>
+    <div class="act"><button id="openic" class="btn primary" data-s="ipOpenICloud">iCloud Drive</button><button id="choose" class="btn" data-s="ipChoose">Choose…</button></div>
+    <div class="muted small" data-s="ipOpenHint"></div>
+    <div id="local" hidden><div class="ft lf" data-s="ipLocalFound"></div><div id="localList"></div></div>
+  </div>
+  <div id="found" class="card box" hidden>
+    <div id="foundTitle" class="ft"></div>
+    <label><input type="checkbox" id="c-bm" checked> <span id="l-bm"></span></label>
+    <label><input type="checkbox" id="c-pw" checked> <span id="l-pw"></span></label>
+    <label><input type="checkbox" id="c-hi" checked> <span id="l-hi"></span></label>
+    <label id="cloudDel" hidden><input type="checkbox" id="c-cd" checked> <span data-s="icDeleteAfter"></span></label>
+    <div class="muted small" data-s="ipCardsIgnored"></div>
+    <div class="act"><button id="import" class="btn primary" data-s="ipImport">Import</button></div>
+  </div>
+  <div id="result" class="card box" hidden>
+    <div id="resText"></div>
+    <div class="warnline" data-s="ipWarn"></div>
+    <div class="act"><button id="trash" class="btn danger" data-s="ipTrash">Trash</button></div>
+    <div id="trashMsg" class="muted small"></div>
+  </div>
+  <div id="err" class="err small"></div>
+
+  <h2 data-s="ipExpTitle">From Savanna to the iPhone</h2>
+  <div class="card box">
+    <div class="muted" data-s="ipExpText"></div>
+    <label><input type="checkbox" id="e-bm" checked> <span data-s="ipExpBm"></span></label>
+    <label><input type="checkbox" id="e-pw"> <span data-s="ipExpPw"></span></label>
+    <label id="e-iclabel" hidden><input type="checkbox" id="e-ic" checked> <span data-s="icUpload"></span></label>
+    <div class="act"><button id="export" class="btn primary" data-s="ipExpBtn">Save</button><button id="openDir" class="btn" data-s="ipExpOpen" hidden>Show</button></div>
+    <div id="expMsg" class="small"></div>
+  </div>
+
+</div>
+<script src="common.js"></script>
+<script src="iphone.js"></script>
+</body>
+</html>

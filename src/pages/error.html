@@ -1,0 +1,21 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'">
+<title>…</title>
+<link rel="stylesheet" href="pages.css">
+<link rel="stylesheet" href="error.css">
+</head>
+<body>
+<div class="box card">
+  <svg viewBox="0 0 24 24" class="big"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 3.5 5.4 3.5 8.5s-1 5.9-3.5 8.5c-2.5-2.6-3.5-5.4-3.5-8.5s1-5.9 3.5-8.5z"/></svg>
+  <h1 data-s="errorTitle"></h1>
+  <p id="text" class="muted"></p>
+  <p id="code" class="muted small"></p>
+  <div class="acts"><button id="retry" class="btn primary" data-s="errorRetry"></button></div>
+</div>
+<script src="common.js"></script>
+<script src="error.js"></script>
+</body>
+</html>

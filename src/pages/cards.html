@@ -1,0 +1,28 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:">
+<title>Cards</title>
+<link rel="stylesheet" href="pages.css">
+<link rel="stylesheet" href="cards.css">
+</head>
+<body>
+<div class="wrap">
+  <div class="head"><h1 data-s="cdTitle">Payment cards</h1><button id="add" class="btn primary" data-s="cdAdd">Add</button></div>
+  <p class="muted small" data-s="cdIntro"></p>
+  <div id="form" class="card form" hidden>
+    <input id="f-number" type="text" inputmode="numeric" autocomplete="off" data-ph="cdNumber" maxlength="23">
+    <input id="f-holder" type="text" autocomplete="off" data-ph="cdHolder">
+    <div class="exp"><input id="f-month" type="text" inputmode="numeric" maxlength="2" data-ph="cdMonth"><span>/</span><input id="f-year" type="text" inputmode="numeric" maxlength="4" data-ph="cdYear"></div>
+    <input id="f-nick" type="text" autocomplete="off" data-ph="cdNick">
+    <div class="acts"><button id="f-save" class="btn primary" data-s="cdSave">Save</button><button id="f-cancel" class="btn" data-s="cdCancel">Cancel</button></div>
+  </div>
+  <div id="msg" class="small"></div>
+  <div id="list" class="grid"></div>
+  <p class="muted small tip" data-s="cdTip"></p>
+</div>
+<script src="common.js"></script>
+<script src="cards.js"></script>
+</body>
+</html>

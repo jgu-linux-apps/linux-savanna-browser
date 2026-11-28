@@ -1,0 +1,515 @@
+'use strict';
+/* Savanna toolbar / tab strip renderer. All browser logic lives in the main process; this file only draws state
+   and sends user intents through window.ui (uiPreload.js). */
+const $ = (id) => document.getElementById(id);
+let S = {};            // strings
+let state = { tabs: [] };
+let focusedAddress = false;
+let suggestions = [];
+let selIndex = -1;
+let typed = '';
+const isPrivate = new URLSearchParams(location.search).get('private') === '1';
+if (isPrivate) document.body.classList.add('private');
+
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const icon = (name) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); const u = document.createElementNS('http://www.w3.org/2000/svg', 'use'); u.setAttribute('href', '#i-' + name); s.appendChild(u); return s; };
+
+// ---------- height reporting ----------
+const bars = $('bars');
+new ResizeObserver(() => ui.send('height', bars.offsetHeight)).observe(bars);
+
+// ---------- overlay (popovers above the page) ----------
+let overlayOpen = 0;
+function overlay(on) {
+  overlayOpen = Math.max(0, overlayOpen + (on ? 1 : -1));
+  $('backdrop').hidden = overlayOpen === 0;
+  ui.send('overlay', overlayOpen > 0);
+}
+$('backdrop').addEventListener('mousedown', () => { closeMenus(true); closeSuggest(); closeShield(); if (pwShown) ui.send('pwPrompt', 'dismiss'); if (focusedAddress) $('address').blur(); });
+$('backdrop').addEventListener('contextmenu', (e) => e.preventDefault());
+
+// ---------- tabs ----------
+let dragId = null;
+// Buttons inside a tab act on mouseup: a mousedown on the tab activates it and the strip is redrawn,
+// so a 'click' (down and up on the same element) would never arrive on the new button.
+function tabButton(btn, fn) {
+  btn.draggable = false;
+  btn.addEventListener('mousedown', (e) => { e.stopPropagation(); e.preventDefault(); });
+  btn.addEventListener('mouseup', (e) => { if (e.button === 0) { e.stopPropagation(); fn(); } });
+}
+function renderTabs() {
+  const box = $('tabs');
+  box.textContent = '';
+  const n = state.tabs.length;
+  const avail = Math.max(200, window.innerWidth - 220);
+  const narrow = avail / Math.max(1, n) < 96;
+  for (const tb of state.tabs) {
+    const d = el('div', 'tab' + (tb.id === state.active ? ' active' : '') + (tb.loading ? ' loading' : '') + (narrow ? ' narrow' : ''));
+    d.title = tb.title;
+    d.draggable = true;
+    const fav = el('span', 'fav');
+    if (tb.favicon) { const img = el('img'); img.src = tb.favicon; img.onerror = () => { img.remove(); fav.appendChild(icon('globe')); }; fav.appendChild(img); }
+    else fav.appendChild(icon('globe'));
+    d.appendChild(fav);
+    d.appendChild(el('span', 'title', tb.title));
+    if (tb.audible || tb.muted) {
+      const a = el('button', 'aud'); a.appendChild(icon(tb.muted ? 'muted' : 'speaker'));
+      tabButton(a, () => ui.send('mute', tb.id));
+      d.appendChild(a);
+    }
+    const x = el('button', 'x'); x.appendChild(icon('close')); x.title = S.closeTab || '';
+    tabButton(x, () => ui.send('close', tb.id));
+    d.appendChild(x);
+    d.addEventListener('mousedown', (e) => { if (e.button === 0) ui.send('activate', tb.id); });
+    d.addEventListener('auxclick', (e) => { if (e.button === 1) ui.send('close', tb.id); });
+    d.addEventListener('contextmenu', (e) => { e.preventDefault(); ui.send('tabMenu', tb.id, e.clientX, e.clientY); });
+    d.addEventListener('dragstart', (e) => { dragId = tb.id; d.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; });
+    d.addEventListener('dragend', () => { dragId = null; d.classList.remove('dragging'); });
+    d.addEventListener('dragover', (e) => { if (dragId != null) e.preventDefault(); });
+    d.addEventListener('drop', (e) => {
+      e.preventDefault();
+      if (dragId == null || dragId === tb.id) return;
+      ui.send('moveTab', dragId, state.tabs.findIndex((z) => z.id === tb.id));
+    });
+    box.appendChild(d);
+  }
+}
+$('newtab').addEventListener('click', () => ui.send('newTab'));
+$('tabrow').addEventListener('dblclick', (e) => { if (e.target.classList.contains('drag') || e.target.id === 'tabrow') ui.send('win', 'max'); });
+document.querySelectorAll('[data-win]').forEach((b) => b.addEventListener('click', () => ui.send('win', b.dataset.win)));
+window.addEventListener('resize', renderTabs);
+
+// ---------- toolbar ----------
+$('back').addEventListener('click', () => ui.send('back'));
+$('fwd').addEventListener('click', () => ui.send('forward'));
+$('reload').addEventListener('click', (e) => (state.loading ? ui.send('stop') : ui.send('reload', e.shiftKey)));
+$('star').addEventListener('click', () => ui.send('bookmark'));
+$('menu').addEventListener('click', () => { const r = $('menu').getBoundingClientRect(); ui.send('menu', r.right, r.bottom + 4); });
+$('dl').addEventListener('click', () => { const r = $('dl').getBoundingClientRect(); ui.send('downloadsMenu', r.right, r.bottom + 4); });
+
+function prettyUrl(u) {
+  try {
+    const x = new URL(u);
+    if (!/^https?:$/.test(x.protocol)) return null;
+    return { host: x.hostname.replace(/^www\./, ''), path: (x.pathname === '/' ? '' : x.pathname) + x.search };
+  } catch { return null; }
+}
+
+function renderToolbar() {
+  $('back').disabled = !state.canBack;
+  $('fwd').disabled = !state.canForward;
+  const reload = $('reload');
+  reload.querySelector('use').setAttribute('href', state.loading ? '#i-stop' : '#i-reload');
+  reload.title = state.loading ? S.stop : S.reload;
+  $('progress').classList.toggle('on', !!state.loading);
+  const pill = $('pill');
+  pill.classList.toggle('internal', !!state.internal || !state.url);
+  if (!focusedAddress) $('address').value = state.url || '';
+  const p = prettyUrl(state.url);
+  const disp = $('display');
+  disp.textContent = '';
+  pill.classList.toggle('has-display', !!p);
+  if (p) disp.append(el('span', '', p.host));
+  const sec = $('secure');
+  sec.classList.toggle('warn', !!state.insecure);
+  sec.querySelector('use').setAttribute('href', state.insecure ? '#i-warn' : '#i-lock');
+  sec.style.display = state.secure || state.insecure ? '' : 'none';
+  sec.setAttribute('aria-label', state.insecure ? S.insecure : S.secure);
+  $('star').classList.toggle('on', !!state.bookmarked);
+  $('star').title = state.bookmarked ? S.removeBookmark : S.addBookmark;
+  const sb = $('shieldbtn');
+  const sh = state.shield;
+  sb.classList.toggle('on', !!(sh && sh.on));
+  sb.classList.toggle('off', !(sh && sh.on));
+  $('shieldcount').textContent = sh && sh.on && sh.count ? (sh.count > 999 ? '999+' : sh.count) : '';
+  renderBar();
+}
+
+// ---------- address bar + suggestions ----------
+// Inline completion (Safari/Chrome style): the best match is completed inside the field and the completed tail is
+// selected, so Enter opens it, typing refines it and Backspace/Delete removes it. `topHit` is the completion offered
+// by main ({fill, url, title, kind}); `inline` is true while the field shows typed + selected tail of topHit.fill.
+const addr = $('address');
+const hint = $('inlinehint');
+let topHit = null;
+let inline = false;
+let reqId = 0;
+const lc = (x) => String(x || '').toLowerCase();
+const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
+const valueOf = (s) => (s.kind === 'search' ? s.title : s.url);
+
+addr.addEventListener('focus', () => {
+  focusedAddress = true;
+  $('pill').classList.add('focus');
+  setTimeout(() => addr.select(), 0);
+});
+addr.addEventListener('blur', () => {
+  focusedAddress = false;
+  $('pill').classList.remove('focus');
+  closeSuggest();
+  addr.value = state.url || '';
+});
+
+// can `topHit` complete what is typed now?
+const completes = (t) => !!(topHit && t && lc(topHit.fill).startsWith(lc(t)));
+function applyInline() {
+  if (!completes(typed)) return false;
+  addr.value = typed + topHit.fill.slice(typed.length);
+  addr.setSelectionRange(typed.length, addr.value.length, 'backward');
+  inline = true;
+  paintHint();
+  return true;
+}
+function dropInline() { inline = false; paintHint(); }
+// grey " — destination" note right after the text, like Safari's top hit
+const measure = document.createElement('canvas').getContext('2d');
+function paintHint() {
+  hint.hidden = true;
+  if (!topHit || !inline && lc(addr.value) !== lc(topHit.fill)) return;
+  const dest = hostOf(topHit.url);
+  const shownHost = lc(topHit.fill).replace(/^https?:\/\//, '').replace(/^www\./, '').split('/')[0];
+  const text = dest && dest !== shownHost ? dest : (topHit.title && lc(topHit.title) !== lc(topHit.fill) ? topHit.title : '');
+  if (!text) return;
+  const cs = getComputedStyle(addr);
+  measure.font = `${cs.fontSize} ${cs.fontFamily}`;
+  const left = addr.offsetLeft + parseFloat(cs.paddingLeft) + measure.measureText(addr.value).width - addr.scrollLeft + 2;
+  hint.textContent = '— ' + text;
+  hint.style.left = left + 'px';
+  hint.style.maxWidth = Math.max(0, addr.offsetLeft + addr.clientWidth - left - 4) + 'px';
+  hint.hidden = left > addr.offsetLeft + addr.clientWidth - 40;
+}
+
+addr.addEventListener('input', async (e) => {
+  const inserting = !e.inputType || e.inputType.startsWith('insert');
+  typed = addr.value;
+  inline = false;
+  const q = typed.trim();
+  if (!q) { topHit = null; paintHint(); return closeSuggest(); }
+  // keep the completion on screen while the next answer is on its way (no flicker when typing along it)
+  if (inserting && completes(typed) && addr.selectionEnd === addr.value.length) applyInline(); else paintHint();
+  const id = ++reqId;
+  const res = await ui.invoke('suggest', q);
+  if (id !== reqId || !focusedAddress) return;
+  topHit = res.top || null;
+  if (inserting && addr.selectionEnd === addr.value.length || inline) {
+    if (!applyInline()) { if (inline) { addr.value = typed; } dropInline(); }
+  } else paintHint();
+  const rows = (res.items || []).slice();
+  const search = { kind: 'search', title: q };
+  suggestions = inline || (topHit && lc(addr.value) === lc(topHit.fill))
+    ? [{ kind: topHit.kind, title: topHit.title || topHit.fill, url: topHit.url, top: true }, search, ...rows]
+    : [search, ...(topHit ? [{ kind: topHit.kind, title: topHit.title || topHit.fill, url: topHit.url }] : []), ...rows];
+  selIndex = suggestions[0].top ? 0 : -1;
+  showSuggest();
+});
+addr.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    const s = selIndex >= 0 ? suggestions[selIndex] : null;
+    let value = s ? valueOf(s) : addr.value;
+    // the field shows a completion (selected or already accepted): go to its real destination
+    if ((!s || s.top) && topHit && lc(addr.value) === lc(topHit.fill)) value = topHit.url;
+    if (!value.trim()) return;
+    closeSuggest();
+    if (e.altKey) ui.send('open', value, 'tab'); else ui.send('navigate', value);
+    addr.blur();
+  } else if (e.key === 'Escape') {
+    if (inline) {                       // first Escape: drop the completion, keep what was typed
+      addr.value = typed; dropInline(); closeSuggest();
+    } else if (!$('suggest').hidden) closeSuggest();
+    else { addr.value = state.url || ''; addr.blur(); }
+  } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    if ($('suggest').hidden) return;
+    e.preventDefault();
+    selIndex = Math.max(-1, Math.min(suggestions.length - 1, selIndex + (e.key === 'ArrowDown' ? 1 : -1)));
+    const s = suggestions[selIndex];
+    inline = false;
+    if (s && s.top) { addr.value = typed; applyInline(); }
+    else { addr.value = selIndex < 0 ? typed : valueOf(s); paintHint(); }
+    paintSel();
+  } else if (inline && ['ArrowRight', 'ArrowLeft', 'End', 'Home'].includes(e.key)) {
+    inline = false;                     // moving the caret accepts the completion as ordinary text
+    typed = addr.value;
+    requestAnimationFrame(paintHint);
+  } else if (inline && e.key === 'Tab' && !e.shiftKey) {
+    e.preventDefault();                 // Tab accepts the completion and keeps editing
+    inline = false; typed = addr.value;
+    addr.setSelectionRange(addr.value.length, addr.value.length);
+    paintHint();
+  }
+});
+addr.addEventListener('scroll', paintHint);
+function showSuggest() {
+  const box = $('suggest');
+  box.textContent = '';
+  suggestions.forEach((s, i) => {
+    const r = el('div', 'sg' + (s.top ? ' top' : ''));
+    r.appendChild(icon(s.kind === 'search' ? 'search' : s.kind === 'bookmark' ? 'star' : 'clock'));
+    r.appendChild(el('span', 'st', s.title));
+    if (s.kind !== 'search') r.appendChild(el('span', 'su', s.url.replace(/^https?:\/\/(www\.)?/, '')));
+    r.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      const v = valueOf(s);
+      closeSuggest();
+      ui.send(e.button === 1 ? 'open' : 'navigate', v, 'background');
+      addr.blur();
+    });
+    r.addEventListener('mouseenter', () => { selIndex = i; paintSel(); });
+    box.appendChild(r);
+  });
+  paintSel();
+  placeSuggest();
+  if (box.hidden) { box.hidden = false; overlay(true); }
+}
+function placeSuggest() {
+  const pr = $('pill').getBoundingClientRect();
+  Object.assign($('suggest').style, { left: pr.left + 'px', top: pr.bottom + 6 + 'px', width: pr.width + 'px' });
+}
+// the pill widens while editing (CSS transition): keep the list and the hint aligned with it
+$('pill').addEventListener('transitionend', () => { if (!$('suggest').hidden) placeSuggest(); paintHint(); });
+window.addEventListener('resize', () => { if (!$('suggest').hidden) placeSuggest(); paintHint(); });
+function paintSel() { [...$('suggest').children].forEach((c, i) => c.classList.toggle('sel', i === selIndex)); }
+function closeSuggest() {
+  if (!$('suggest').hidden) { $('suggest').hidden = true; overlay(false); }
+  suggestions = []; selIndex = -1;
+  if (!focusedAddress) { topHit = null; inline = false; hint.hidden = true; }
+}
+
+// ---------- shield popover ----------
+$('shieldbtn').addEventListener('click', async () => {
+  if (!$('shieldpop').hidden) return closeShield();
+  const info = await ui.invoke('shieldInfo');
+  const box = $('shieldpop');
+  box.textContent = '';
+  const h = el('h3'); h.appendChild(icon('shield')); h.appendChild(document.createTextNode(S.shield)); box.appendChild(h);
+  box.appendChild(el('div', 'site', info && info.site ? info.site : ''));
+  if (!info || !info.applicable) box.appendChild(el('div', 'muted', S.shieldInternal));
+  else if (!info.enabled) box.appendChild(el('div', 'muted', S.shieldDisabledGlobal));
+  else if (!info.available) box.appendChild(el('div', 'muted', info.error === 'engine-missing' ? S.shieldMissing : S.shieldNoLists));
+  else {
+    const row = el('div', 'row');
+    row.appendChild(el('span', '', S.shieldToggle));
+    const sw = el('button', 'switch' + (info.siteAllowed ? '' : ' on'));
+    sw.addEventListener('click', () => { ui.send('shieldSite', info.siteAllowed); closeShield(); });
+    row.appendChild(sw);
+    box.appendChild(row);
+    box.appendChild(el('div', 'big', String(info.count)));
+    box.appendChild(el('div', 'muted', info.count ? S.shieldTrackers : S.shieldNone));
+    if (info.hosts.length) {
+      const ul = el('ul');
+      for (const [host, n] of info.hosts) { const li = el('li'); li.appendChild(el('b', '', host)); li.appendChild(el('span', '', String(n))); ul.appendChild(li); }
+      box.appendChild(ul);
+    }
+  }
+  const more = el('span', 'link', S.settings + ' →');
+  more.addEventListener('click', () => { ui.send('openSettings'); closeShield(); });
+  box.appendChild(more);
+  const r = $('shieldbtn').getBoundingClientRect();
+  Object.assign(box.style, { left: Math.max(8, r.left - 8) + 'px', top: r.bottom + 8 + 'px' });
+  box.hidden = false;
+  overlay(true);
+});
+function closeShield() { if (!$('shieldpop').hidden) { $('shieldpop').hidden = true; overlay(false); } }
+
+// ---------- bookmarks bar ----------
+function renderBar() {
+  const bar = $('bmbar');
+  const items = state.bar;
+  bar.hidden = !items;
+  if (!items) return;
+  const key = JSON.stringify(items);
+  if (bar.dataset.key === key) return;
+  bar.dataset.key = key;
+  bar.textContent = '';
+  if (!items.length) { bar.appendChild(el('span', 'bm empty', S.emptyFavorites)); return; }
+  for (const n of items) {
+    const b = el('button', 'bm');
+    b.title = n.type === 'url' ? `${n.title}\n${n.url}` : n.title;
+    b.appendChild(icon(n.type === 'folder' ? 'folder' : 'globe'));
+    b.appendChild(el('span', '', n.title || n.url));
+    if (n.type === 'folder') {
+      b.addEventListener('click', () => { const r = b.getBoundingClientRect(); ui.send('barFolder', n.id, r.left, r.bottom + 2); });
+    } else {
+      b.addEventListener('click', (e) => ui.send('open', n.url, e.ctrlKey ? 'background' : 'here'));
+      b.addEventListener('auxclick', (e) => { if (e.button === 1) ui.send('open', n.url, 'background'); });
+    }
+    bar.appendChild(b);
+  }
+}
+
+// ---------- find in page ----------
+const findIn = $('findinput');
+function openFind() { $('findbar').hidden = false; findIn.focus(); findIn.select(); if (findIn.value) ui.send('find', findIn.value, {}); }
+function closeFind() { $('findbar').hidden = true; ui.send('findStop'); $('findcount').textContent = ''; }
+findIn.addEventListener('input', () => ui.send('find', findIn.value, {}));
+findIn.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') ui.send('find', findIn.value, { findNext: true, forward: !e.shiftKey });
+  if (e.key === 'Escape') closeFind();
+});
+$('findnext').addEventListener('click', () => ui.send('find', findIn.value, { findNext: true, forward: true }));
+$('findprev').addEventListener('click', () => ui.send('find', findIn.value, { findNext: true, forward: false }));
+$('findclose').addEventListener('click', closeFind);
+
+// ---------- downloads ----------
+function renderDownloads(d) {
+  const b = $('dl');
+  b.hidden = !d.any;
+  b.classList.toggle('active', d.active > 0);
+  const ring = $('dlring');
+  ring.style.background = d.active > 0 && d.progress >= 0
+    ? `conic-gradient(var(--accent) ${Math.round(d.progress * 360)}deg, transparent 0)` : 'none';
+  ring.style.mask = 'radial-gradient(circle, transparent 11px, #000 11.5px)';
+}
+
+// ---------- Aurora menus (items come from main.js showMenu) ----------
+let menuStack = [];   // open menu elements, [0] = root
+let menuOpen = false;
+let menuOpenedAt = 0;   // ignore the mouseup of the click/right-click that opened the menu
+function closeMenus(notify) {
+  clearTimeout(subTimer);
+  for (const m of menuStack) m.remove();
+  menuStack = [];
+  if (menuOpen) { menuOpen = false; overlay(false); if (notify) ui.send('menuClosed'); }
+}
+function placeMenu(m, x, y, alignRight) {
+  m.style.left = '0px'; m.style.top = '0px';
+  document.body.appendChild(m);
+  const W = window.innerWidth, H = window.innerHeight, r = m.getBoundingClientRect();
+  let left = alignRight ? x - r.width : x;
+  if (left + r.width > W - 6) left = W - 6 - r.width;
+  let top = y;
+  if (top + r.height > H - 6) top = Math.max(6, H - 6 - r.height);
+  m.style.left = Math.max(6, left) + 'px';
+  m.style.top = top + 'px';
+}
+// Submenus open only when the pointer rests on a row (or on click / →), so moving down through the menu
+// does not pop them up. They open beside their parent menu (right, else left) and never cover it.
+let subTimer = null;
+const SUB_DELAY = 260;
+function openSub(row, it, depth, parentMenu) {
+  clearTimeout(subTimer);
+  while (menuStack.length > depth + 1) menuStack.pop().remove();
+  if (!it.submenu || !it.enabled) return;
+  const sm = buildMenu(it.submenu, depth + 1);
+  sm.style.left = '0px'; sm.style.top = '0px';
+  document.body.appendChild(sm);
+  const W = window.innerWidth, H = window.innerHeight;
+  const pr = parentMenu.getBoundingClientRect(), rr = row.getBoundingClientRect(), sr = sm.getBoundingClientRect();
+  let left;
+  if (W - pr.right - 6 >= sr.width) left = pr.right - 2;                 // right of the parent menu
+  else if (pr.left - 6 >= sr.width) left = pr.left - sr.width + 2;       // left of it
+  else left = W - pr.right > pr.left ? W - 6 - sr.width : 6;             // no room: the wider side
+  let top = rr.top - 6;
+  if (top + sr.height > H - 6) top = Math.max(6, H - 6 - sr.height);
+  sm.style.left = Math.max(6, left) + 'px';
+  sm.style.top = top + 'px';
+  sm.addEventListener('mouseenter', () => clearTimeout(subTimer));       // pointer reached the submenu: keep it
+  menuStack.push(sm);
+  row.classList.add('open');
+}
+function buildMenu(items, depth) {
+  const m = el('div', 'menu pop');
+  m.style.maxHeight = (window.innerHeight - 12) + 'px';
+  for (const it of items) {
+    if (it.sep) { m.appendChild(el('div', 'msep')); continue; }
+    const row = el('div', 'mi' + (it.enabled ? '' : ' dis') + (it.submenu ? ' sub' : ''));
+    row.appendChild(el('span', 'mc', it.checked === true ? '✓' : ''));
+    row.appendChild(el('span', 'ml', it.label));
+    row.appendChild(el('span', 'ma', it.submenu ? '›' : it.accel));
+    row._open = () => openSub(row, it, depth, m);
+    row.addEventListener('mouseenter', () => {
+      m.querySelectorAll('.mi.hl').forEach((x) => x.classList.remove('hl'));
+      row.classList.add('hl');
+      clearTimeout(subTimer);
+      if (row.classList.contains('open')) return;
+      // rest here a moment before the submenu opens (or before another one closes)
+      subTimer = setTimeout(() => {
+        m.querySelectorAll('.mi.open').forEach((x) => x.classList.remove('open'));
+        if (it.submenu && it.enabled) openSub(row, it, depth, m);
+        else while (menuStack.length > depth + 1) menuStack.pop().remove();
+      }, SUB_DELAY);
+    });
+    if (it.submenu && it.enabled) row.addEventListener('mouseup', (e) => { if (e.button === 0) { m.querySelectorAll('.mi.open').forEach((x) => x.classList.remove('open')); row._open(); } });
+    if (!it.submenu && it.enabled) row.addEventListener('mouseup', (e) => { if (e.button === 0 && (e.isTrusted === false || Date.now() - menuOpenedAt > 300)) { closeMenus(false); ui.send('menuPick', it.id); } });
+    m.appendChild(row);
+  }
+  return m;
+}
+async function showMenu({ items, x, y, align }) {
+  closeMenus(false); closeSuggest(); closeShield();
+  menuOpen = true;
+  overlay(true);
+  // wait until the overlay layer has grown to the window size (bounds change arrives asynchronously)
+  for (let i = 0; i < 30 && window.innerHeight <= bars.offsetHeight + 8; i++) await new Promise((r) => requestAnimationFrame(r));
+  if (!menuOpen) return;
+  const m = buildMenu(items, 0);
+  placeMenu(m, x, y, align === 'right');
+  menuStack.push(m);
+  menuOpenedAt = Date.now();
+}
+document.addEventListener('keydown', (e) => {
+  if (!menuOpen) return;
+  const cur = menuStack[menuStack.length - 1];
+  const rows = [...cur.querySelectorAll('.mi:not(.dis)')];
+  const i = rows.findIndex((r) => r.classList.contains('hl'));
+  const hl = (r) => r && r.dispatchEvent(new MouseEvent('mouseenter'));
+  if (e.key === 'Escape') { e.preventDefault(); if (menuStack.length > 1) menuStack.pop().remove(); else closeMenus(true); }
+  else if (e.key === 'ArrowDown') { e.preventDefault(); hl(rows[(i + 1) % rows.length]); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); hl(rows[(i - 1 + rows.length) % rows.length]); }
+  else if (e.key === 'ArrowRight' && i >= 0 && rows[i].classList.contains('sub')) { e.preventDefault(); rows[i]._open(); const sm = menuStack[menuStack.length - 1]; const first = sm.querySelector('.mi:not(.dis)'); hl(first); clearTimeout(subTimer); }
+  else if (e.key === 'ArrowLeft' && menuStack.length > 1) { e.preventDefault(); menuStack.pop().remove(); }
+  else if (e.key === 'Enter' && i >= 0) { e.preventDefault(); rows[i].dispatchEvent(new MouseEvent('mouseup', { button: 0 })); }
+}, true);
+
+// ---------- "save password?" ----------
+let pwShown = false;
+function renderPwPrompt(p) {
+  const box = $('pwpop');
+  if (!p) { if (pwShown) { box.hidden = true; pwShown = false; overlay(false); } return; }
+  box.textContent = '';
+  const h = el('div', 'pwh');
+  h.appendChild(el('span', 'pwk', '🔑'));
+  const tx = el('div');
+  tx.appendChild(el('b', '', fmtS(p.update ? S.pwUpdateQ : S.pwSaveQ, p.host)));
+  tx.appendChild(el('div', 'pwu', p.username || S.pwNoUser));
+  h.appendChild(tx);
+  box.appendChild(h);
+  const acts = el('div', 'pwa');
+  const btn = (label, cls, action) => { const b = el('button', 'pbtn ' + cls, label); b.addEventListener('click', () => ui.send('pwPrompt', action)); acts.appendChild(b); };
+  btn(S.pwNever, 'link', 'never');
+  btn(S.pwNotNow, '', 'dismiss');
+  btn(p.update ? S.pwUpdate : S.pwSave, 'primary', 'save');
+  box.appendChild(acts);
+  const r = $('pill').getBoundingClientRect();
+  Object.assign(box.style, { left: Math.max(8, r.left) + 'px', top: r.bottom + 8 + 'px' });
+  box.hidden = false;
+  if (!pwShown) { pwShown = true; overlay(true); }
+}
+
+// ---------- messages from main ----------
+ui.on('pwPrompt', renderPwPrompt);
+ui.on('menu', showMenu);
+ui.on('update', (v) => { $('menu').classList.toggle('update', !!v); $('menu').title = v ? fmtS(S.updateTo, v) : S.settings; });
+const fmtS = (s, ...a) => { for (const x of a) s = String(s).replace(/%[sdn]/, String(x)); return s; };
+ui.on('init', (d) => {
+  S = d.strings;
+  addr.placeholder = S.addressPlaceholder;
+  findIn.placeholder = S.findPlaceholder;
+  document.querySelectorAll('[data-tip]').forEach((b) => { b.title = S[b.dataset.tip] || ''; });
+  if (d.private) { $('privbadge').hidden = false; $('privbadge').querySelector('span').textContent = S.privateBadge; $('privbadge').title = S.privateHint; }
+});
+ui.on('state', (s) => { state = s; renderTabs(); renderToolbar(); });
+ui.on('focusAddress', () => {
+  addr.focus();
+  focusedAddress = true;              // also when the OS window is not focused yet (no focus event then)
+  $('pill').classList.add('focus');
+  addr.select();
+});
+ui.on('find', openFind);
+ui.on('found', (r) => {
+  $('findcount').textContent = findIn.value ? (r.total ? `${r.active} ${S.findOf} ${r.total}` : S.findNone) : '';
+  findIn.classList.toggle('none', !!findIn.value && !r.total);
+});
+ui.on('downloads', renderDownloads);
+ui.on('maximized', (m) => { document.querySelector('[data-win="max"] use').setAttribute('href', m ? '#i-restore' : '#i-max'); });
+ui.on('fullscreen', (f) => document.body.classList.toggle('fullscreen', f));
+ui.on('hover', () => {});

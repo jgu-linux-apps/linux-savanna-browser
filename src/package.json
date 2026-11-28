@@ -1,0 +1,16 @@
+{
+  "name": "linux-savanna-browser",
+  "productName": "Linux Savanna Browser",
+  "version": "0.5.6",
+  "releaseDate": "2026-11-23",
+  "description": "Minimal, privacy-first web browser for Ubuntu GNOME with a Safari-like interface, tracker blocking and Widevine DRM.",
+  "main": "main.js",
+  "desktopName": "linux-savanna-browser.desktop",
+  "author": "JGu",
+  "homepage": "https://github.com/jgu-linux-apps/linux-savanna-browser",
+  "license": "SEE LICENSE IN LICENSE",
+  "dependencies": {
+    "@ghostery/adblocker-electron": "^2.13.0",
+    "darkreader": "^4.9.135"
+  }
+}

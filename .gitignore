@@ -1,0 +1,6 @@
+runtime/
+node_modules/
+dist/
+build/
+*.deb
+__pycache__/

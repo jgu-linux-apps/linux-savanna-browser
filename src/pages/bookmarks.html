@@ -1,0 +1,43 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:">
+<title>Bookmarks</title>
+<link rel="stylesheet" href="pages.css">
+<link rel="stylesheet" href="bookmarks.css">
+</head>
+<body>
+<div class="wrap wide">
+  <div class="head">
+    <h1 data-s="bmTitle">Bookmarks</h1>
+    <input id="search" type="search" data-ph="bmSearch">
+    <button id="newfolder" class="btn" data-s="bmNewFolder">New folder</button>
+    <button id="export" class="btn" data-s="exportBookmarks">Export</button>
+  </div>
+  <div class="cols">
+    <nav id="tree" class="card"></nav>
+    <section class="card" id="listcard">
+      <div id="crumbs" class="muted small"></div>
+      <div id="list"></div>
+    </section>
+  </div>
+
+  <h2 id="import" data-s="imTitle">Import bookmarks</h2>
+  <div class="card imp">
+    <div class="imsec">
+      <div class="imh" data-s="imHtml">From an HTML file</div>
+      <div class="muted small" data-s="imHtmlHint"></div>
+      <button id="html" class="btn primary" data-s="imChoose">Choose file…</button>
+    </div>
+    <div class="imsec">
+      <div class="imh" data-s="imFound">Browsers found</div>
+      <div id="sources" class="muted small">…</div>
+    </div>
+    <div id="imresult" class="small"></div>
+  </div>
+</div>
+<script src="common.js"></script>
+<script src="bookmarks.js"></script>
+</body>
+</html>
