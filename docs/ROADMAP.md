@@ -1,6 +1,6 @@
 # Savanna: plan kolejnych wersji
 
-Stan: 2026-11-28 (wersja 0.5.7). Przeglądarka jest tylko do Twojego użytku, dopóki nie będzie dopracowana.
+Stan: 2026-11-29 (wersja 0.5.9). Przeglądarka jest tylko do Twojego użytku, dopóki nie będzie dopracowana.
 Kopiujemy układ, zachowanie i funkcje Safari. Nazwa, ikona i grafiki zostają nasze (bez logo i znaków Apple).
 Obecny wygląd Ci odpowiada, więc zmiany wyglądu idą dalej w kolejce.
 
@@ -34,7 +34,7 @@ Obecny wygląd Ci odpowiada, więc zmiany wyglądu idą dalej w kolejce.
 - Zaszyfrowany profil (zakładki, hasła, historia, ustawienia) z własnym hasłem profilu: kopia lokalna + iCloud Drive → Savanna,
   automatycznie raz na dobę; przywracanie z iCloud albo z pliku (pusta Savanna = odtworzenie 1:1, inaczej scalenie).
 
-## 0.4.1–0.5.7 (zrobione)
+## 0.4.1–0.5.9 (zrobione)
 - Podmenu z opóźnieniem i obok menu; krótsze „Zakładki”.
 - Logowanie dwuetapowe (Google, Apple, Microsoft): podpowiedź przy samym e-mailu, hasło wpisuje się na następnym ekranie.
 - **Logowanie do Google działa** (oryginalny identyfikator Electrona na stronach Google/YouTube).
@@ -46,6 +46,8 @@ Obecny wygląd Ci odpowiada, więc zmiany wyglądu idą dalej w kolejce.
 - 0.5.6: jasna ikona na brzoskwiniowym kafelku (wariant A), kształt jak w całej serii.
 - 0.5.7: jeden pasek jak w Safari (karty obok pola adresu, które zwęża się przy kolejnych kartach; przyciski okna po prawej);
   grupy kart z własną nazwą (przycisk z lewej, menu karty → „Przenieś do grupy kart”, zapamiętywane w sesji); Historia (`savanna://history`, Ctrl+H).
+- 0.5.8: po „+” albo Ctrl+T kursor od razu stoi w pasku adresu (strona nowej karty nie zabiera już fokusu).
+- 0.5.9: poprawna data w „O programie” (build.sh wpisuje datę budowania).
 
 ## 0.6 – codzienna wygoda (następne, proponowane)
 1. Lista pobranych (`savanna://downloads`). (Historia: zrobiona w 0.5.7.)

@@ -7,6 +7,15 @@ ROOT=$(dirname "$SRC")
 RT=$ROOT/runtime
 P=linux-savanna-browser; N="Linux Savanna Browser"
 V=$(python3 -c "import json;print(json.load(open('$SRC/package.json'))['version'])")
+# "About" shows releaseDate: stamp the build day into package.json so it never goes stale (it did up to 0.5.8)
+python3 - "$SRC/package.json" <<'PY'
+import json, sys, datetime, re
+p = sys.argv[1]; s = open(p).read()
+today = datetime.date.today().isoformat()
+s2 = re.sub(r'("releaseDate":\s*")[^"]*(")', lambda m: m.group(1) + today + m.group(2), s, count=1)
+if s2 == s and json.loads(s).get('releaseDate') != today: sys.exit('releaseDate missing in package.json')
+open(p, 'w').write(s2)
+PY
 [ -x "$RT/electron" ] || { echo "missing $RT/electron (castLabs Electron runtime)"; exit 1; }
 [ -d "$SRC/node_modules/@ghostery/adblocker-electron" ] || { echo "missing node_modules: run npm install --omit=dev in src/"; exit 1; }
 B=$ROOT/build/${P}_${V}_amd64

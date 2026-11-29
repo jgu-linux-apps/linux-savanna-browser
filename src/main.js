@@ -330,9 +330,10 @@ class Win {
     if (!this.chrome.webContents.isDestroyed()) this.chrome.webContents.focus();
   }
 
-  focusAddress() {
+  // soft: keep what is already typed (used when a just-loaded new-tab page took the focus back)
+  focusAddress(soft = false) {
     if (!this.chrome.webContents.isDestroyed()) this.chrome.webContents.focus();
-    this.ui('focusAddress');
+    this.ui('focusAddress', soft);
   }
 
   ui(name, ...args) {
@@ -391,7 +392,8 @@ class Win {
     }
     this.layout();
     const url = tab.view.webContents.getURL();
-    if (!url || url.startsWith(NEWTAB)) this.focusAddress();
+    tab.wantAddress = !url || url.startsWith(NEWTAB);
+    if (tab.wantAddress) this.focusAddress();
     else tab.view.webContents.focus();
     this.pushState();
     showPwPrompt(tab);
@@ -561,6 +563,16 @@ function wireTab(tab) {
     if (data) { tab.favicon = data; push(); }
   });
   wc.on('did-start-loading', () => { tab.loading = true; push(); });
+  // A freshly attached tab view takes the keyboard focus when its first page commits, so the address bar of a
+  // new tab would lose it right after "+" / Ctrl+T. Give it back once the new-tab page is there.
+  const refocus = () => {
+    const w = win();
+    if (!tab.wantAddress || w.active !== tab || w.overlay) return;
+    if (!wc.getURL().startsWith(NEWTAB)) { tab.wantAddress = false; return; }
+    w.focusAddress(true);
+  };
+  wc.on('dom-ready', refocus);
+  wc.on('did-finish-load', () => { refocus(); setTimeout(refocus, 150); tab.wantAddress = false; });
   wc.on('did-stop-loading', () => { tab.loading = false; push(); });
   wc.on('did-start-navigation', (d) => signInUa(wc, d));
   wc.on('did-start-navigation', (d) => {

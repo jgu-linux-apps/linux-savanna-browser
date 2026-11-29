@@ -466,6 +466,17 @@ z.close()`, zipPath]);
     w.switchGroup(null); await wait(800);
     note('groupBack', { visible: w.visible().length, expected: visBefore, session: w.session().groups });
     note('groupBackOk', w.visible().length === visBefore && w.session().tabGroups.includes(grp.id));
+    // ---- "+" (real click) opens a new tab with the keyboard focus in the address field, also after the page loaded
+    {
+      const nb = await cw3.executeJavaScript(`(() => { const b = document.getElementById('newtab').getBoundingClientRect(); return [Math.round(b.left + b.width / 2), Math.round(b.top + b.height / 2)]; })()`);
+      for (const type of ['mouseMove', 'mouseDown', 'mouseUp']) { cw3.sendInputEvent({ type, x: nb[0], y: nb[1], button: 'left', clickCount: 1 }); await wait(120); }
+      await loaded(w.active.view.webContents); await wait(1200);
+      const nf = { url: w.active.view.webContents.getURL(), chrome: w.chrome.webContents.isFocused(), page: w.active.view.webContents.isFocused(),
+        el: await cw3.executeJavaScript("document.activeElement && document.activeElement.id") };
+      note('newTabFocus', nf);
+      note('newTabFocusOk', nf.url.startsWith('savanna://newtab') && nf.chrome && !nf.page && nf.el === 'address');
+      await shot(w, '26b-newtab-focus');
+    }
     // ---- history page
     openHistory: {
       w.addTab('savanna://history/'); await loaded(w.active.view.webContents); await wait(800);

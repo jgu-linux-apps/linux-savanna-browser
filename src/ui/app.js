@@ -541,7 +541,8 @@ ui.on('init', (d) => {
   if (d.private) { $('privbadge').hidden = false; $('privbadge').querySelector('span').textContent = S.privateBadge; $('privbadge').title = S.privateHint; }
 });
 ui.on('state', (s) => { state = s; renderTabs(); renderToolbar(); });
-ui.on('focusAddress', () => {
+ui.on('focusAddress', (soft) => {
+  if (soft && document.activeElement === addr) { focusedAddress = true; $('pill').classList.add('focus'); return; }
   addr.focus();
   focusedAddress = true;              // also when the OS window is not focused yet (no focus event then)
   $('pill').classList.add('focus');
