@@ -22,6 +22,8 @@ async function loaded(wc, ms = 15000) {
 }
 
 module.exports = async (api) => {
+  const mainErrors = [];   // uncaught main-process errors would otherwise pop up an error dialog
+  process.on('uncaughtException', (e) => { mainErrors.push(String(e && e.stack || e).split('\n').slice(0, 3).join(' | ')); note('mainError', mainErrors[mainErrors.length - 1]); });
   app.on('render-process-gone', (_e, wc, d) => note('renderGone', [wc.getURL(), d.reason, d.exitCode]));
   app.on('child-process-gone', (_e, d) => note('childGone', [d.type, d.reason, d.exitCode]));
   try {
@@ -169,6 +171,7 @@ module.exports = async (api) => {
       '/step2': '<!doctype html><title>Step 2</title><form><input type="password" name="Passwd"><button type="button">Dalej</button></form>',
       '/pay': '<!doctype html><title>Pay</title><form><input autocomplete="cc-name" name="holder"><input autocomplete="cc-number" name="ccnum" inputmode="numeric"><input autocomplete="cc-exp" name="exp" maxlength="5"><input autocomplete="cc-csc" name="cvc"><button type="button">Zapłać</button></form>',
       '/media': '<!doctype html><title>Media</title><audio id=a muted loop autoplay src="data:audio/wav;base64,UklGRqQ+AABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YYA+AACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA"></audio><script>window.__r="pending";document.getElementById("a").play().then(()=>{window.__r="played"},(e)=>{window.__r="err:"+e.name})</script>',
+      '/koszyk': '<!doctype html><title>Koszyk</title><body style="background:#fff;color:#111;font:20px sans-serif"><h1>Do zapłaty: 99,00 zł</h1></body>',
       '/dark': '<!doctype html><title>Dark</title><meta name="color-scheme" content="dark light"><body style="background:#202124;color:#eee"><h1>Native dark</h1></body>',
     };
     const srv = http.createServer((q, s) => {
@@ -476,6 +479,194 @@ z.close()`, zipPath]);
       note('newTabFocus', nf);
       note('newTabFocusOk', nf.url.startsWith('savanna://newtab') && nf.chrome && !nf.page && nf.el === 'address');
       await shot(w, '26b-newtab-focus');
+    }
+    // ---- right click in the address field: Aurora edit menu ("Copy page address", "Paste")
+    {
+      // in-memory clipboard: on headless Wayland an unfocused window blocks forever reading the real one
+      const { clipboard } = require('electron');
+      const realClip = { r: clipboard.readText, w: clipboard.writeText }; let fakeClip = '';
+      clipboard.readText = () => fakeClip; clipboard.writeText = (x) => { fakeClip = String(x); };
+      w.active.view.webContents.loadURL('https://example.com/'); await loaded(w.active.view.webContents); await wait(600);
+      const rclick = async (x, y) => { for (const type of ['mouseMove', 'mouseDown', 'mouseUp']) { cw3.sendInputEvent({ type, x, y, button: 'right', clickCount: 1 }); await wait(150); } await wait(700); };
+      const lclick = async (x, y) => { for (const type of ['mouseMove', 'mouseDown', 'mouseUp']) { cw3.sendInputEvent({ type, x, y, button: 'left', clickCount: 1 }); await wait(150); } await wait(700); };
+      const ap = await cw3.executeJavaScript(`(() => { const r = document.getElementById('address').getBoundingClientRect(); return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`);
+      const item = (re) => cw3.executeJavaScript(`(() => { const it = [...document.querySelectorAll('.menu .mi')].find((e) => ${re}.test(e.textContent)); if (!it) return null; const r = it.getBoundingClientRect(); return [Math.round(r.left + 20), Math.round(r.top + r.height / 2)]; })()`);
+      clipboard.writeText('');
+      await rclick(ap[0], ap[1]);
+      const labels = await cw3.executeJavaScript("[...document.querySelectorAll('.menu .mi')].map((e) => e.textContent)");
+      await shot(w, '26c-address-menu');
+      const cp = await item('/Kopiuj adres strony|Copy page address/'); if (cp) await lclick(cp[0], cp[1]);
+      const copied = clipboard.readText();
+      clipboard.writeText('wikipedia.org');
+      await rclick(ap[0], ap[1]);
+      const ps = await item('/^(Wklej|Paste)$/'); if (ps) await lclick(ps[0], ps[1]);
+      const pasted = await cw3.executeJavaScript("document.getElementById('address').value");
+      for (const type of ['keyDown', 'keyUp']) { cw3.sendInputEvent({ type, keyCode: 'Escape' }); await wait(80); }
+      for (const type of ['keyDown', 'keyUp']) { cw3.sendInputEvent({ type, keyCode: 'Escape' }); await wait(80); }
+      note('addressMenu', { labels, copied, pasted, overlay: w.overlay });
+      clipboard.readText = realClip.r; clipboard.writeText = realClip.w;
+      note('addressMenuOk', labels.length >= 5 && copied === 'https://example.com/' && /^wikipedia\.org/.test(pasted) && !w.overlay);
+    }
+    // ---- inline completion wins over the row under a resting mouse cursor: "wik" + Enter opens Wikipedia, not a search
+    {
+      w.addTab('savanna://newtab/'); await loaded(w.active.view.webContents); await wait(600);
+      const ap = await cw3.executeJavaScript(`(() => { const r = document.getElementById('pill').getBoundingClientRect(); return [Math.round(r.left + 60), Math.round(r.bottom + 70)]; })()`);
+      cw3.sendInputEvent({ type: 'mouseMove', x: ap[0], y: ap[1] }); await wait(200);   // cursor rests where the list will open
+      cw3.focus(); await wait(200);
+      for (const ch of 'wik') { cw3.sendInputEvent({ type: 'char', keyCode: ch }); await wait(250); }
+      await wait(600);
+      cw3.sendInputEvent({ type: 'mouseMove', x: ap[0], y: ap[1] + 1 }); await wait(300);   // the list is now under the cursor
+      const under = await cw3.executeJavaScript(`(() => { const e = document.elementFromPoint(${ap[0]}, ${ap[1] + 1}); const r = e && e.closest('.sg'); return { row: r ? r.textContent : '', value: document.getElementById('address').value }; })()`);
+      for (const type of ['keyDown', 'keyUp']) { cw3.sendInputEvent({ type, keyCode: 'Return' }); await wait(80); }
+      await wait(1500); await loaded(w.active.view.webContents);
+      const wu = w.active.errorFor || w.active.view.webContents.getURL();
+      note('inlineHover', { under, url: wu });
+      note('inlineHoverOk', !!under.row && /^https:\/\/pl\.wikipedia\.org\//.test(wu));
+    }
+    // ---- "x" in the address pill closes an internal page (settings) too
+    {
+      const st = w.addTab('savanna://settings/'); await loaded(w.active.view.webContents); await wait(600);
+      const n0 = w.tabs.length;
+      const pre = await cw3.executeJavaScript("({ cls: document.getElementById('pill').className, ae: document.activeElement && document.activeElement.id })");
+      const pr = await cw3.executeJavaScript(`(() => { const r = document.getElementById('pill').getBoundingClientRect(); return [Math.round(r.right - 40), Math.round(r.top + r.height / 2)]; })()`);
+      cw3.sendInputEvent({ type: 'mouseMove', x: pr[0], y: pr[1] }); await wait(300);
+      const xb = await cw3.executeJavaScript(`(() => { const b = document.getElementById('pillclose').getBoundingClientRect(); return [Math.round(b.left + b.width / 2), Math.round(b.top + b.height / 2)]; })()`);
+      for (const type of ['mouseMove', 'mouseDown', 'mouseUp']) { cw3.sendInputEvent({ type, x: xb[0], y: xb[1], button: 'left', clickCount: 1 }); await wait(150); }
+      await wait(800);
+      note('pillCloseInternal', { pre, before: n0, after: w.tabs.length });
+      note('pillCloseInternalOk', w.tabs.length === n0 - 1 && !w.tabs.includes(st) && pre.cls.indexOf('focus') < 0);
+    }
+    // ---- closing tabs one after another with the mouse: two clicks on the same spot close two tabs
+    //      (the strip keeps its layout until the pointer leaves it, so the second click is not on the address field)
+    {
+      w.newGroup('Zamykanie', false); await wait(800);
+      w.active.view.webContents.loadURL('https://example.com/'); await loaded(w.active.view.webContents);
+      const keep = w.active;
+      for (const u of ['savanna://settings/', 'savanna://history/', 'savanna://bookmarks/', 'https://example.org/']) w.addTab(u, { background: true });
+      await wait(1500);
+      const n0 = w.visible().length;
+      const first = await cw3.executeJavaScript(`(() => { const t = document.querySelector('#strip .tab'); const r = t.getBoundingClientRect(), b = t.querySelector('.x').getBoundingClientRect();
+        return { hover: [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)], x: [Math.round(b.left + b.width / 2), Math.round(b.top + b.height / 2)] }; })()`);
+      cw3.sendInputEvent({ type: 'mouseMove', x: first.hover[0], y: first.hover[1] }); await wait(250);
+      for (let k = 0; k < 2; k++) {
+        for (const type of ['mouseMove', 'mouseDown', 'mouseUp']) { cw3.sendInputEvent({ type, x: first.x[0], y: first.x[1], button: 'left', clickCount: 1 }); await wait(120); }
+        await wait(700);
+      }
+      const mid = { visible: w.visible().length, activeKept: w.active === keep,
+        ui: await cw3.executeJavaScript("({ pill: document.getElementById('pill').className, frozen: !!document.getElementById('strip').style.paddingLeft })") };
+      await shot(w, '26d-close-two');
+      cw3.sendInputEvent({ type: 'mouseMove', x: 3, y: first.hover[1] }); await wait(500);   // leave the strip (left edge of the toolbar)
+      const released = await cw3.executeJavaScript("!document.getElementById('strip').style.paddingLeft && !document.getElementById('pill').style.width");
+      note('closeTwice', Object.assign({ before: n0, released }, mid));
+      note('closeTwiceOk', mid.visible === n0 - 2 && mid.activeKept && mid.ui.pill.indexOf('focus') < 0 && released);
+      w.switchGroup(null); await wait(800);
+    }
+    // ---- "x" right after the page had the focus: the address field was the toolbar's last focused element, and
+    //      the click that focuses the toolbar again must not bring the address back (the pill used to widen under the
+    //      cursor, so "x" missed and the user got the focused address with the shield instead of a closed tab)
+    {
+      w.newGroup('Fokus', false); await wait(800);
+      w.active.view.webContents.loadURL('https://example.com/'); await loaded(w.active.view.webContents);
+      const keep = w.active;
+      w.addTab('https://example.org/', { background: true }); w.addTab('savanna://settings/', { background: true });
+      await wait(1500);
+      w.activate(keep); await wait(300);
+      w.focusAddress(); await wait(400);                                   // e.g. Ctrl+L, then the user clicks into the page
+      keep.view.webContents.focus(); await wait(400);
+      const away = await cw3.executeJavaScript("({ ae: document.activeElement && document.activeElement.id, pill: document.getElementById('pill').className, has: document.hasFocus() })");
+      const n0 = w.visible().length;
+      const t = await cw3.executeJavaScript(`(() => { const t = document.querySelector('#strip .tab'); const r = t.getBoundingClientRect(), b = t.querySelector('.x').getBoundingClientRect();
+        return { id: +t.dataset.id, hover: [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)], x: [Math.round(b.left + b.width / 2), Math.round(b.top + b.height / 2)] }; })()`);
+      cw3.sendInputEvent({ type: 'mouseMove', x: t.hover[0], y: t.hover[1] }); await wait(250);
+      w.chrome.webContents.focus();                                         // what a real click on the toolbar view does first
+      await wait(30);
+      const back = await cw3.executeJavaScript("({ ae: document.activeElement && document.activeElement.id, pill: document.getElementById('pill').className })");
+      for (const type of ['mouseMove', 'mouseDown', 'mouseUp']) { cw3.sendInputEvent({ type, x: t.x[0], y: t.x[1], button: 'left', clickCount: 1 }); await wait(120); }
+      await wait(800);
+      const after = { visible: w.visible().length, gone: !w.tabs.some((z) => z.id === t.id),
+        ui: await cw3.executeJavaScript("({ ae: document.activeElement && document.activeElement.id, pill: document.getElementById('pill').className })") };
+      await shot(w, '26e-close-after-page-focus');
+      note('closeAfterPageFocus', { away, back, before: n0, after });
+      note('closeAfterPageFocusOk', after.gone && after.visible === n0 - 1 && back.pill.indexOf('focus') < 0 && after.ui.pill.indexOf('focus') < 0);
+      cw3.sendInputEvent({ type: 'mouseMove', x: 3, y: t.hover[1] }); await wait(300);
+      w.switchGroup(null); await wait(800);
+    }
+    // ---- the shield never blocks bot protection, anti-fraud and payment services (Allegro checkout stayed blank)
+    {
+      const sh0 = api.shield;
+      const sh = { wouldBlock: (...a) => (typeof sh0.wouldBlock === 'function' ? sh0.wouldBlock(...a) : 'n/a') };
+      const src = 'https://allegro.pl/transakcja/x/zamowienie';
+      const probe = ['https://js.datadome.co/tags.js', 'https://geo.captcha-delivery.com/captcha/', 'https://h.online-metrix.net/fp/tags.js',
+        'https://secure.przelewy24.pl/x.js', 'https://pay.google.com/gp/p/js/pay.js'];
+      const res = probe.map((u) => [u, sh.wouldBlock(u, src, 'script')]);
+      const tracker = sh.wouldBlock('https://connect.facebook.net/en_US/fbevents.js', src, 'script');
+      note('shieldSafety', { res, tracker });
+      note('shieldSafetyOk', res.every(([, b]) => b === false) && (tracker === true || tracker === null));
+    }
+    // ---- pages do not see Electron's broken Payment Request API (Allegro's checkout waited for it and stayed blank)
+    {
+      const pt = w.addTab('https://example.com/?pay'); await loaded(pt.view.webContents);
+      const pr = await pt.view.webContents.executeJavaScript("({ pr: typeof PaymentRequest, resp: typeof PaymentResponse, fetch: typeof fetch })", true);
+      note('paymentApi', pr);
+      note('paymentApiOk', pr.pr === 'undefined' && pr.resp === 'undefined' && pr.fetch === 'function');
+      w.closeTab(pt); await wait(300);
+    }
+    // ---- no automatic dark mode on checkout pages (Dark Reader left Allegro's order page empty-looking)
+    {
+      const darkOn = async (u) => {
+        const t2 = w.addTab(u); await loaded(t2.view.webContents); await wait(1500);
+        const bg = await t2.view.webContents.executeJavaScript('getComputedStyle(document.body).backgroundColor', true);
+        w.closeTab(t2); await wait(300);
+        return bg !== 'rgb(255, 255, 255)';
+      };
+      const dark = nativeTheme.shouldUseDarkColors;
+      const r = { theme: dark, plain: await darkOn(api.testBase + '/light?again'), checkout: await darkOn(api.testBase + '/koszyk') };
+      note('darkCheckout', r);
+      note('darkCheckoutOk', r.checkout === false && r.plain === dark);
+    }
+    // ---- a tab whose page disappears on its own must leave the strip (no "reading 'getURL'" errors afterwards)
+    {
+      const errs0 = mainErrors.length;
+      const dead = () => w.tabs.filter((t) => !t.view.webContents || t.view.webContents.isDestroyed()).length;
+      const opener = w.addTab('https://example.com/?opener'); await loaded(opener.view.webContents);
+      const openChild = async (from, q) => {
+        const before = new Set(w.tabs);
+        await from.view.webContents.executeJavaScript(`window.open('https://example.com/?${q}', '_blank'); 1`, true);
+        for (let i = 0; i < 30 && w.tabs.every((t) => before.has(t)); i++) await wait(200);
+        return w.tabs.find((t) => !before.has(t)) || null;
+      };
+      // 1) the page closes its own tab (window.close() in a tab opened by script)
+      w.activate(opener); await wait(300);
+      const c1 = await openChild(opener, 'child1'); await loaded(c1.view.webContents);
+      const n1 = w.tabs.length;
+      await c1.view.webContents.executeJavaScript('window.close(); 1', true).catch(() => {});
+      await wait(1500);
+      const s1 = { before: n1, after: w.tabs.length, dead: dead() };
+      // 2) closing the opener with "x" leaves the tab it opened working
+      w.activate(opener); await wait(300);
+      const c2 = await openChild(opener, 'child2'); await loaded(c2.view.webContents);
+      w.activate(opener); await wait(300);
+      w.closeTab(opener); await wait(1500);
+      const c2alive = !!(c2.view.webContents && !c2.view.webContents.isDestroyed());
+      if (w.tabs.includes(c2)) w.activate(c2);
+      await wait(800);
+      for (const t of w.visible().slice(0, 3)) { w.activate(t); await wait(200); }
+      const s2 = { inTabs: w.tabs.includes(c2), alive: c2alive, dead: dead() };
+      note('deadTab', { selfClose: s1, openerClosed: s2, errors: mainErrors.slice(errs0) });
+      const c2url = s2.alive ? c2.view.webContents.getURL() : '';
+      note('openerClosedOk', s2.alive && s2.inTabs && /child2/.test(c2url));
+      note('deadTabOk', s1.after === s1.before - 1 && s1.dead === 0 && s2.dead === 0 && (s2.inTabs === s2.alive) && mainErrors.length === errs0);
+    }
+    // ---- a link from another app (second instance): opens as a tab in the running window, no errors
+    {
+      const errs0 = mainErrors.length, n0 = w.tabs.length;
+      app.emit('second-instance', {}, [process.execPath, '--xdg-activation-token=tok-x', 'https://example.com/?from-app'], process.cwd(), null);
+      await wait(1500);
+      const t2 = w.tabs.find((t) => /from-app/.test(t.startUrl || ''));
+      note('secondInstance', { before: n0, after: w.tabs.length, url: t2 && t2.startUrl, errors: mainErrors.slice(errs0) });
+      note('secondInstanceOk', !!t2 && w.tabs.length === n0 + 1 && w.active === t2 && mainErrors.length === errs0);
+      if (t2) w.closeTab(t2);
+      await wait(600);
     }
     // ---- history page
     openHistory: {

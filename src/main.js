@@ -17,6 +17,7 @@ const { settings, set: setSettings, SEARCH, onChange: onSettings } = require('./
 const i18n = require('./i18n');
 const { t } = i18n;
 const shield = require('./shield');
+const { isPaymentPage } = require('./shieldSafe');
 const bookmarks = require('./bookmarks');
 const importers = require('./importers');
 const updater = require('./updater');
@@ -93,8 +94,14 @@ const fromPage = (e) => {
   const url = e.senderFrame && e.senderFrame.url;
   return internal(url) && !e.senderFrame.parent;
 };
+// A tab's page can disappear without closeTab() (a page calling window.close(), a tab opened by another page going
+// away with it). Such a tab has no usable webContents any more: code walking the tab list must skip it.
+const liveWc = (tab) => { const wc = tab && tab.view && tab.view.webContents; return wc && !wc.isDestroyed() ? wc : null; };
+
 function displayUrl(tab) {
-  const u = tab.view.webContents.getURL();
+  const wc = liveWc(tab);
+  if (!wc) return '';
+  const u = wc.getURL();
   if (tab.errorFor && (u.startsWith('savanna://error') || u.startsWith('savanna://https-error'))) return tab.errorFor;
   if (u.startsWith(NEWTAB) || u === 'about:blank') return '';
   return u;
@@ -372,6 +379,7 @@ class Win {
     const at = index == null ? (this.active && !background ? this.tabs.indexOf(this.active) + 1 : this.tabs.length) : index;
     this.tabs.splice(Math.min(at, this.tabs.length), 0, tab);
     wireTab(tab);
+    tab.startUrl = url || '';   // getURL() stays empty until the first load commits
     if (url) view.webContents.loadURL(url).catch(() => {});
     if (!background || !this.active) this.activate(tab); else this.pushState();
     return tab;
@@ -379,6 +387,7 @@ class Win {
 
   activate(tab) {
     if (!tab || this.base.isDestroyed()) return;
+    if (!liveWc(tab)) { if (this.tabs.includes(tab)) this.closeTab(tab); return; }
     if (this.active && this.active !== tab) this.active.view.setVisible(false);
     if (tab.group !== this.group) this.group = tab.group;
     this.active = tab;
@@ -391,7 +400,7 @@ class Win {
       try { if (!wc.isDestroyed()) for (const f of wc.mainFrame.framesInSubtree) f.send('savanna:shown'); } catch {}
     }
     this.layout();
-    const url = tab.view.webContents.getURL();
+    const url = tab.view.webContents.getURL() || tab.startUrl || '';
     tab.wantAddress = !url || url.startsWith(NEWTAB);
     if (tab.wantAddress) this.focusAddress();
     else tab.view.webContents.focus();
@@ -402,12 +411,13 @@ class Win {
   closeTab(tab) {
     const i = this.tabs.indexOf(tab);
     if (i < 0) return;
-    const url = tab.view.webContents.getURL();
+    const wc = liveWc(tab);
+    const url = wc ? wc.getURL() : tab.lastUrl;
     if (!this.isPrivate && url && !url.startsWith(NEWTAB)) { closedTabs.push(url); if (closedTabs.length > 25) closedTabs.shift(); }
     this.tabs.splice(i, 1);
-    this.base.contentView.removeChildView(tab.view);
-    shield.resetStats(tab.view.webContents.id);
-    if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close();
+    try { this.base.contentView.removeChildView(tab.view); } catch {}
+    if (tab.wcId != null) shield.resetStats(tab.wcId);
+    if (wc) wc.close();
     if (!this.tabs.length) { this.base.close(); return; }
     if (this.active === tab) {
       // stay in the same group: the neighbour in that group, or a new tab when it was the group's last one
@@ -477,8 +487,8 @@ class Win {
   }
 
   session() {
-    const keep = this.tabs.filter((x) => { const u = x.view.webContents.getURL(); return u && !u.startsWith(NEWTAB); });
-    return { urls: keep.map((x) => x.view.webContents.getURL()), active: Math.max(0, keep.indexOf(this.active)),
+    const keep = this.tabs.filter((x) => { const wc = liveWc(x); const u = wc && wc.getURL(); return u && !u.startsWith(NEWTAB); });
+    return { urls: keep.map((x) => liveWc(x).getURL()), active: Math.max(0, keep.indexOf(this.active)),
       groups: this.groups, tabGroups: keep.map((x) => x.group) };
   }
 
@@ -489,13 +499,14 @@ class Win {
       this._pending = false;
       if (this.base.isDestroyed()) return;
       const a = this.active;
+      if (a && !liveWc(a)) { if (this.tabs.includes(a)) this.closeTab(a); else this.active = null; return; }
       const wc = a && a.view.webContents;
       const url = a ? displayUrl(a) : '';
       const info = a ? shield.info(wc.id, wc.getURL()) : null;
       this.ui('state', {
-        tabs: this.visible().map((x) => ({
+        tabs: this.visible().filter(liveWc).map((x) => ({
           id: x.id, title: x.title || displayUrl(x) || t('newTab'), favicon: x.favicon, loading: x.loading,
-          audible: x.audible, muted: x.view.webContents.isAudioMuted(),
+          audible: x.audible, muted: liveWc(x).isAudioMuted(),
         })),
         active: a ? a.id : null,
         group: { id: this.group, name: this.group ? this.groupName(this.group) : '' },
@@ -552,6 +563,10 @@ function wireTab(tab) {
   const wc = tab.view.webContents;
   const win = () => tab.win;
   const push = () => win().pushState();
+  tab.wcId = wc.id;
+  // the page went away without closeTab(): drop the tab at once, like a normal close, so nothing walks over it
+  wc.once('destroyed', () => { const w = win(); if (w && !w.base.isDestroyed() && w.tabs.includes(tab)) w.closeTab(tab); });
+  wc.on('did-navigate', (_e, url) => { tab.lastUrl = url; });
 
   wc.on('page-title-updated', (_e, title) => {
     tab.title = title; push();
@@ -587,7 +602,18 @@ function wireTab(tab) {
     if (!win().isPrivate) addHistory(url, '');
     push();
   });
-  wc.on('did-navigate-in-page', (_e, url, isMain) => { if (isMain) push(); });
+  wc.on('did-navigate-in-page', (_e, url, isMain) => {
+    if (!isMain) return;
+    push();
+    // a single-page shop moving into its checkout (or back): dark mode follows the page
+    const pay = isPaymentPage(url);
+    if (tab.payPage !== undefined && tab.payPage !== pay && /^https?:/.test(url)) {
+      const on = darkForUrl(url);
+      try { for (const f of wc.mainFrame.framesInSubtree) f.send('savanna:dark', on); } catch {}
+    }
+    tab.payPage = pay;
+  });
+  wc.on('did-navigate', (_e, url) => { tab.payPage = isPaymentPage(url); });
   wc.on('did-fail-load', (_e, code, desc, url, isMain) => {
     if (!isMain || code === -3) return;   // -3 = aborted (user navigated away)
     const http = shield.wasUpgraded(url);
@@ -624,6 +650,9 @@ function wireTab(tab) {
     const background = d.disposition === 'background-tab';
     return {
       action: 'allow',
+      // a tab opened by a page is a tab of its own: closing the page that opened it must not close it too
+      // (Electron closes windows from window.open together with their opener unless told otherwise)
+      outlivesOpener: true,
       createWindow: (options) => {
         const t2 = win().addTab(null, { background, webContents: options.webContents || null, webPreferences: options.webPreferences });
         return t2.view.webContents;
@@ -996,6 +1025,25 @@ ipcMain.on('ui:tabMenu', (e, id, x, y) => {
     { label: t('closeTab'), accelerator: 'Ctrl+W', click: () => w.closeTab(tab) },
   ], x, y);
 });
+// Right click in the address field: edit menu (Aurora menus are HTML, so Chromium's own field menu never shows).
+// The UI sends the field's text and selection; clipboard work happens here, text changes go back via 'addrEdit'.
+ipcMain.on('ui:addrMenu', (e, x, y, f) => {
+  const w = W(e); if (!w || !f || typeof f.value !== 'string') return;
+  const v = f.value, s = Math.max(0, Math.min(v.length, f.s | 0)), en = Math.max(s, Math.min(v.length, f.e | 0));
+  const sel = v.slice(s, en);
+  const clip = () => clipboard.readText().trim();   // read only on pick: a clipboard read can block while the window has no focus
+  const page = w.active ? displayUrl(w.active) : '';
+  const edit = (d) => { w.focusChrome(); w.ui('addrEdit', Object.assign({ value: v }, d)); };   // value: picking blurs the field, which resets it
+  showMenu(w, [
+    { label: t('cut'), enabled: !!sel, click: () => { clipboard.writeText(sel); edit({ text: '', s, e: en, kind: 'deleteByCut' }); } },
+    { label: t('copy'), enabled: !!sel, click: () => { clipboard.writeText(sel); edit({ s, e: en }); } },
+    { label: t('paste'), click: () => { const c = clip(); if (c) edit({ text: c, s, e: en, kind: 'insertFromPaste' }); } },
+    { label: t('pasteGo'), click: () => { const c = clip(); if (c) edit({ text: c, s: 0, e: v.length, go: true }); } },
+    { type: 'separator' },
+    { label: t('selectAll'), enabled: !!v, click: () => edit({ select: true }) },
+    ...(page && !page.startsWith(NEWTAB) ? [{ type: 'separator' }, { label: t('copyPageAddress'), click: () => clipboard.writeText(page) }] : []),
+  ], x, y);
+});
 ipcMain.on('ui:height', (e, h) => { const w = W(e); if (w && Number.isFinite(h)) { w.chromeH = Math.max(40, Math.min(240, Math.round(h))); w.layout(); } });
 ipcMain.on('ui:overlay', (e, on) => { const w = W(e); w && w.setOverlay(on); });
 ipcMain.on('ui:win', (e, what) => {
@@ -1229,6 +1277,8 @@ function copySecret(text) {
 
 // ---- dark mode for web pages
 let darkSource = null;
+// dark mode for one page: the site's setting, never on checkout / payment pages
+function darkForUrl(url) { return !isPaymentPage(url) && darkFor(shield.site(shield.hostOf(url))); }
 function darkFor(site) {
   const base = settings.darkMode === 'always' || (settings.darkMode === 'system' && nativeTheme.shouldUseDarkColors);
   return settings.darkToggled.includes(site) ? !base : base;
@@ -1262,7 +1312,7 @@ function applyDarkEverywhere() {
     if (wc.isDestroyed()) continue;
     const url = wc.getURL();
     if (!/^https?:/.test(url)) continue;
-    const on = darkFor(shield.site(shield.hostOf(url)));
+    const on = darkForUrl(url);
     try { for (const f of wc.mainFrame.framesInSubtree) f.send('savanna:dark', on); } catch {}
   }
 }
@@ -1282,7 +1332,7 @@ ipcMain.on('page:config', (e) => {
   const s = shield.site(shield.hostOf(top));
   const seed = (SEED ^ crypto.createHash('sha1').update(s).digest().readUInt32LE(0)) >>> 0;
   const signin = shield.isSignInHost(top) || shield.isSignInHost(e.senderFrame && e.senderFrame.url);   // keep Google sign-in untouched
-  e.returnValue = { gpc: settings.gpc && !signin, fp: settings.fingerprint && !!s && !internal(top) && !signin, seed, dark: !!s && /^https?:/.test(top) && darkFor(s) && !signin,
+  e.returnValue = { gpc: settings.gpc && !signin, fp: settings.fingerprint && !!s && !internal(top) && !signin, seed, dark: !!s && /^https?:/.test(top) && darkForUrl(top) && !signin,
     pw: /^https?:/.test(e.senderFrame.url || '') && (settings.autofillPasswords || settings.savePasswords),
     shown: (() => { const tb = tabOf(e.sender); return !tb || tb.everShown !== false; })() };
 });
@@ -1795,7 +1845,24 @@ app.on('second-instance', (_e, argv) => {
   if (urls.length) urls.forEach((u) => w.addTab(u)); else w.addTab(NEWTAB);
   if (w.base.isMinimized()) w.base.restore();
   w.base.focus();
+  // On Wayland GNOME only lets the window come to the front with an activation token from the click, and the apps
+  // links come from rarely give one, so the tab opened unseen. Then say so: clicking our notification makes GNOME
+  // Shell itself activate Savanna (no token needed for that).
+  setTimeout(() => { if (!w.base.isDestroyed() && !w.base.isFocused()) linkNotice(w, urls[0]); }, 400);
 });
+
+let linkNote = null;
+function linkNotice(w, url) {
+  if (!Notification.isSupported()) return;
+  try { if (linkNote) linkNote.close(); } catch {}
+  const host = (url && shield.hostOf(url).replace(/^www\./, '')) || t('appName');
+  const n = new Notification({ title: t('linkOpened'), body: t('linkOpenedBody', host), icon: ICON(), timeoutType: 'default' });
+  n.on('click', () => { if (w.base.isDestroyed()) return; if (w.base.isMinimized()) w.base.restore(); w.base.show(); w.base.focus(); });
+  n.on('close', () => { if (linkNote === n) linkNote = null; });
+  linkNote = n;
+  n.show();
+  w.base.once('focus', () => { try { n.close(); } catch {} });   // the user found the window on their own
+}
 
 app.on('before-quit', () => {
   icloud.stop();

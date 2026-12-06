@@ -147,7 +147,8 @@ body.private .pop { --fg: #17122e; --fg2: rgba(23, 18, 46, .80); --fg3: rgba(23,
 @keyframes pop { from { opacity: 0; transform: translateY(-4px); } }
 #suggest { padding: 6px; }
 .sg { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 8px; }
-.sg.sel, .sg:hover { background: var(--accent-soft); }
+.sg.sel { background: var(--accent-soft); }
+.sg:hover:not(.sel) { background: var(--hover); }
 .sg.top .st { font-weight: 600; }
 .sg svg { width: 16px; height: 16px; color: var(--fg2); }
 .sg .st { flex: 0 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 55%; }

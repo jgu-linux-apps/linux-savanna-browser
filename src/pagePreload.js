@@ -103,6 +103,22 @@ if (cfg.shown === false && /^https?:$/.test(location.protocol)) {
   ipcRenderer.on('savanna:shown', () => window.dispatchEvent(new Event('savanna-shown')));
 }
 
+// Electron ships the Payment Request API without the browser-side service: every call fails with "Renderer process
+// could not establish ... connection to the PaymentRequest service", while Google Pay's pay.js still reports
+// isReadyToPay = true. Checkouts (Allegro) then wait for a wallet that can never answer and stay blank. Without the API
+// (as in Firefox) shops fall back to their normal card / BLIK / Google Pay popup flows.
+function hidePaymentRequest() {
+  for (const k of ['PaymentRequest', 'PaymentResponse', 'PaymentAddress', 'PaymentRequestUpdateEvent', 'PaymentMethodChangeEvent', 'PaymentManager', 'PaymentInstruments']) {
+    try { delete window[k]; } catch {}
+  }
+}
+if (/^https?:$/.test(location.protocol)) {
+  try {
+    if (contextBridge.executeInMainWorld) contextBridge.executeInMainWorld({ func: hidePaymentRequest });
+    else webFrame.executeJavaScript(`(${hidePaymentRequest.toString()})()`);
+  } catch {}
+}
+
 if (cfg.gpc || cfg.fp) {
   try {
     if (contextBridge.executeInMainWorld) contextBridge.executeInMainWorld({ func: protect, args: [cfg] });
@@ -197,6 +213,44 @@ if (/^https?:$/.test(location.protocol)) {
     if (nativelyDark()) { native = true; antiFlash(false); if (DR) try { DR.disable(); } catch {} }
     else antiFlash(false);   // Dark Reader has taken over
   };
+  // Safety net: when Dark Reader leaves most of the text unreadable (styles it cannot see, e.g. CSS-in-JS added by the
+  // page's own scripts), give the page back its own colours instead of showing a dark, empty-looking page.
+  const effBg = (el) => {
+    for (let e = el; e && e.nodeType === 1; e = e.parentElement) {
+      const cs = getComputedStyle(e);
+      if (cs.backgroundImage && cs.backgroundImage !== 'none') return null;   // text over an image: cannot judge
+      const l = lum(cs.backgroundColor);
+      if (l !== null) return l;
+    }
+    return lum(getComputedStyle(document.documentElement).backgroundColor);
+  };
+  const ratio = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  const unreadable = () => {
+    if (!document.body) return false;
+    let n = 0, bad = 0;
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let t = walker.nextNode(); t && n < 300; t = walker.nextNode()) {
+      if (!t.nodeValue.trim()) continue;
+      const el = t.parentElement;
+      if (!el || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(el.tagName)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2 || r.bottom < 0 || r.top > innerHeight) continue;
+      const cs = getComputedStyle(el);
+      if (cs.visibility === 'hidden' || Number(cs.opacity) === 0) continue;
+      const fg = lum(cs.color), bg = effBg(el);
+      if (fg === null || bg === null) continue;
+      n++;
+      if (ratio(fg, bg) < 1.6) bad++;
+    }
+    return n >= 8 && bad / n > 0.5;
+  };
+  const guard = () => {
+    if (!enabled || native || window.top !== window) return;
+    try {
+      if (unreadable()) { native = true; antiFlash(false); if (DR) try { DR.disable(); } catch {} console.warn('[Savanna] dark mode turned off on this page: text was unreadable'); }
+    } catch {}
+  };
+  window.addEventListener('load', () => { setTimeout(guard, 1500); setTimeout(guard, 5000); });
   if (cfg.dark) setDark(true);
   document.addEventListener('DOMContentLoaded', () => { check(); setTimeout(check, 1200); });
   ipcRenderer.on('savanna:dark', (_e, on) => { native = false; setDark(!!on); if (on) setTimeout(check, 50); });

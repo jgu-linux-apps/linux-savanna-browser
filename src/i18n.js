@@ -91,6 +91,7 @@ const EN = {
   openLinkNewTab: 'Open link in new tab', openLinkPrivate: 'Open link in private window', copyLink: 'Copy link address',
   saveLink: 'Save link as…', openImage: 'Open image in new tab', saveImage: 'Save image as…', copyImage: 'Copy image',
   copyImageAddress: 'Copy image address', copy: 'Copy', cut: 'Cut', paste: 'Paste', selectAll: 'Select all',
+  pasteGo: 'Paste and go', copyPageAddress: 'Copy page address',
   searchFor: 'Search for “%s”', inspect: 'Inspect', bookmarkLink: 'Bookmark this link',
   // permissions
   permAsk: '%s wants to:', permAllow: 'Allow', permDeny: 'Block', permRemember: 'Remember for this site',
@@ -98,6 +99,7 @@ const EN = {
   'perm_clipboard-read': 'read the clipboard', perm_midi: 'use MIDI devices', perm_midiSysex: 'use MIDI devices',
   'perm_display-capture': 'share your screen', perm_openExternal: 'open an external application', perm_other: 'use “%s”',
   // downloads
+  linkOpened: 'Opened in Savanna', linkOpenedBody: '%s — click to show the window',
   downloadDone: 'Download complete', downloadFailed: 'Download failed', downloadStarted: 'Downloading',
   // pages
   newtabTitle: 'New tab', favorites: 'Favorites', frequentlyVisited: 'Frequently visited', emptyFavorites: 'Add pages to the bookmarks bar to see them here.',
@@ -226,11 +228,13 @@ const PL = {
   openLinkNewTab: 'Otwórz link w nowej karcie', openLinkPrivate: 'Otwórz link w oknie prywatnym', copyLink: 'Kopiuj adres linku',
   saveLink: 'Zapisz link jako…', openImage: 'Otwórz obraz w nowej karcie', saveImage: 'Zapisz obraz jako…', copyImage: 'Kopiuj obraz',
   copyImageAddress: 'Kopiuj adres obrazu', copy: 'Kopiuj', cut: 'Wytnij', paste: 'Wklej', selectAll: 'Zaznacz wszystko',
+  pasteGo: 'Wklej i przejdź', copyPageAddress: 'Kopiuj adres strony',
   searchFor: 'Szukaj „%s”', inspect: 'Zbadaj', bookmarkLink: 'Dodaj link do zakładek',
   permAsk: '%s chce:', permAllow: 'Zezwól', permDeny: 'Zablokuj', permRemember: 'Zapamiętaj dla tej strony',
   perm_media: 'używać kamery lub mikrofonu', perm_geolocation: 'znać Twoją lokalizację', perm_notifications: 'pokazywać powiadomienia',
   'perm_clipboard-read': 'odczytać schowek', perm_midi: 'używać urządzeń MIDI', perm_midiSysex: 'używać urządzeń MIDI',
   'perm_display-capture': 'udostępnić Twój ekran', perm_openExternal: 'otworzyć zewnętrzną aplikację', perm_other: 'użyć „%s”',
+  linkOpened: 'Otwarto w Savannie', linkOpenedBody: '%s — kliknij, aby pokazać okno',
   downloadDone: 'Pobieranie zakończone', downloadFailed: 'Pobieranie nie powiodło się', downloadStarted: 'Pobieranie',
   newtabTitle: 'Nowa karta', favorites: 'Ulubione', frequentlyVisited: 'Często odwiedzane', emptyFavorites: 'Dodaj strony do paska zakładek, a pojawią się tutaj.',
   privacyReport: 'Raport prywatności', trackersBlockedTotal: 'zablokowanych trackerów i reklam od %s',

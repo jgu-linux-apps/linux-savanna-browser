@@ -1,6 +1,6 @@
 # Savanna: plan kolejnych wersji
 
-Stan: 2026-11-29 (wersja 0.5.9). Przeglądarka jest tylko do Twojego użytku, dopóki nie będzie dopracowana.
+Stan: 2026-12-06 (wersja 0.5.20). Przeglądarka jest tylko do Twojego użytku, dopóki nie będzie dopracowana.
 Kopiujemy układ, zachowanie i funkcje Safari. Nazwa, ikona i grafiki zostają nasze (bez logo i znaków Apple).
 Obecny wygląd Ci odpowiada, więc zmiany wyglądu idą dalej w kolejce.
 
@@ -34,7 +34,7 @@ Obecny wygląd Ci odpowiada, więc zmiany wyglądu idą dalej w kolejce.
 - Zaszyfrowany profil (zakładki, hasła, historia, ustawienia) z własnym hasłem profilu: kopia lokalna + iCloud Drive → Savanna,
   automatycznie raz na dobę; przywracanie z iCloud albo z pliku (pusta Savanna = odtworzenie 1:1, inaczej scalenie).
 
-## 0.4.1–0.5.9 (zrobione)
+## 0.4.1–0.5.20 (zrobione)
 - Podmenu z opóźnieniem i obok menu; krótsze „Zakładki”.
 - Logowanie dwuetapowe (Google, Apple, Microsoft): podpowiedź przy samym e-mailu, hasło wpisuje się na następnym ekranie.
 - **Logowanie do Google działa** (oryginalny identyfikator Electrona na stronach Google/YouTube).
@@ -48,6 +48,16 @@ Obecny wygląd Ci odpowiada, więc zmiany wyglądu idą dalej w kolejce.
   grupy kart z własną nazwą (przycisk z lewej, menu karty → „Przenieś do grupy kart”, zapamiętywane w sesji); Historia (`savanna://history`, Ctrl+H).
 - 0.5.8: po „+” albo Ctrl+T kursor od razu stoi w pasku adresu (strona nowej karty nie zabiera już fokusu).
 - 0.5.9: poprawna data w „O programie” (build.sh wpisuje datę budowania).
+- 0.5.10: menu prawego przycisku w pasku adresu (wytnij, kopiuj, wklej, wklej i przejdź, kopiuj adres strony); nowo otwarte Ustawienia i inne strony nie wstawiają kursora do paska adresu, więc „×” w pasku działa.
+- 0.5.11: zamykanie kilku kart po kolei: karty nie przesuwają się pod kursorem, dopóki mysz jest nad paskiem kart (jak w Safari/Chrome), więc kolejne kliknięcie w „×” zamyka następną kartę, a nie otwiera pola adresu.
+- 0.5.12: Enter w pasku adresu zawsze otwiera podpowiedź wpisaną w polu (np. „fac” → facebook.com), nawet gdy kursor myszy stoi nad listą podpowiedzi.
+- 0.5.13: karta, której strona sama zniknęła (np. zamknęła się sama albo razem z kartą, która ją otworzyła), jest usuwana z paska zamiast powodować serię błędów „reading 'getURL'”.
+- 0.5.14: „×” przy karcie nie aktywuje już pola adresu (po kliknięciu w stronę pole odzyskiwało fokus pod kursorem); tarcza nie blokuje zabezpieczeń antybotowych, antyfraudowych ani bramek płatności.
+- 0.5.15: płatność w Allegro działa: strony nie widzą niedziałającego w Electronie `PaymentRequest`.
+- 0.5.16: strony kasy i płatności nie są automatycznie przyciemniane; tryb ciemny wyłącza się sam, gdy tekst robi się nieczytelny.
+- 0.5.17: karta otwarta przez stronę zostaje po zamknięciu karty, która ją otworzyła.
+- 0.5.18: linki z innych aplikacji (WhazzApp, Google Chat, Viber…) otwierają się w Savannie (launcher usuwa odziedziczone `CHROME_DESKTOP`).
+- 0.5.19–0.5.20: gdy GNOME nie pozwala oknu wyjść na wierzch, powiadomienie „Otwarto w Savannie” pokazuje okno po kliknięciu.
 
 ## 0.6 – codzienna wygoda (następne, proponowane)
 1. Lista pobranych (`savanna://downloads`). (Historia: zrobiona w 0.5.7.)

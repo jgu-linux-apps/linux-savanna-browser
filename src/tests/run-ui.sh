@@ -24,7 +24,7 @@ dbus-run-session -- bash -c '
   gnome-shell --headless --wayland --no-x11 --virtual-monitor 1400x900 --wayland-display=sav-0 >"$SAVANNA_TEST_OUT/shell.log" 2>&1 &
   SH=$!
   for i in $(seq 50); do [ -S "$XDG_RUNTIME_DIR/sav-0" ] && break; sleep 0.2; done
-  WAYLAND_DISPLAY=sav-0 timeout 220 "${SAVANNA_BIN:-'"$ROOT"'/runtime/electron}" --ozone-platform=wayland --no-sandbox $SAVANNA_EXTRA >"$SAVANNA_TEST_OUT/app.log" 2>&1 || echo "app exit $?"
+  WAYLAND_DISPLAY=sav-0 timeout ${SAVANNA_APP_TIMEOUT:-300} "${SAVANNA_BIN:-'"$ROOT"'/runtime/electron}" --ozone-platform=wayland --no-sandbox $SAVANNA_EXTRA >"$SAVANNA_TEST_OUT/app.log" 2>&1 || echo "app exit $?"
   kill $SH 2>/dev/null; wait $SH 2>/dev/null || true
 ' 2>"$T/dbus.log"
 # leave nothing behind: kill every process still in this test's scope (headless shell, D-Bus services, browser)

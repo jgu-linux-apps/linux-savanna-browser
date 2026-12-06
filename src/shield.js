@@ -8,6 +8,7 @@ const path = require('path');
 const { webContents, ipcMain } = require('electron');
 const { settings } = require('./settings');
 const { readJSON, saveSoon, dir } = require('./store');
+const { isSafeService } = require('./shieldSafe');
 
 let blocker = null;          // ElectronBlocker or null when the engine could not be loaded
 let blockerError = null;
@@ -113,11 +114,12 @@ function onBeforeRequest(details, callback) {
       return callback({ redirectURL: https });
     }
   }
-  if (resourceType === 'mainFrame' && settings.stripTracking) {
+  // only plain GET navigations: redirecting a form POST (payment gateways, 3-D Secure) would turn it into a GET and drop its data
+  if (resourceType === 'mainFrame' && settings.stripTracking && (details.method || 'GET') === 'GET') {
     const clean = stripTracking(url);
     if (clean) return callback({ redirectURL: clean });
   }
-  if (resourceType !== 'mainFrame' && shieldActiveFor(topUrl(details))) {
+  if (resourceType !== 'mainFrame' && !isSafeService(url) && shieldActiveFor(topUrl(details))) {
     try { return blocker.onBeforeRequest(details, callback); } catch (e) { /* fall through */ }
   }
   callback({});
@@ -142,14 +144,14 @@ function onBeforeSendHeaders(details, callback) {
   const headers = details.requestHeaders;
   if (isSignInHost(details.url) && SIGNIN_UA) headers['User-Agent'] = SIGNIN_UA;   // client hints stay as Chromium sends them
   if (settings.gpc) { headers['Sec-GPC'] = '1'; headers['DNT'] = '1'; }
-  if (!settings.thirdPartyCookies && isThirdParty(details)) delete headers.Cookie;
+  if (!settings.thirdPartyCookies && isThirdParty(details) && !isSafeService(details.url)) delete headers.Cookie;
   callback({ requestHeaders: headers });
 }
 
 function finishHeaders(details, res, callback) {
   if (res && res.cancel) return callback(res);
   let headers = (res && res.responseHeaders) || details.responseHeaders;
-  if (!settings.thirdPartyCookies && headers && isThirdParty(details)) {
+  if (!settings.thirdPartyCookies && headers && isThirdParty(details) && !isSafeService(details.url)) {
     headers = Object.assign({}, headers);
     for (const k of Object.keys(headers)) if (k.toLowerCase() === 'set-cookie') delete headers[k];
   }
@@ -256,6 +258,17 @@ async function init() {
   }
 }
 
+// would the shield block `url` loaded by the page `sourceUrl`? null when the engine is not loaded (used by the UI test)
+function wouldBlock(url, sourceUrl, type = 'script') {
+  if (!blocker) return null;
+  if (isSafeService(url) || !shieldActiveFor(sourceUrl)) return false;
+  try {
+    const { Request } = require('@ghostery/adblocker');
+    const r = blocker.match(Request.fromRawDetails({ url, sourceUrl, type }));
+    return !!(r.match || r.redirect);
+  } catch { return null; }
+}
+
 function resetStats(wcId) { stats.delete(wcId); emit(wcId, false); }
 
 function info(wcId, url) {
@@ -291,6 +304,6 @@ function allowHttp(httpUrl) {
 
 module.exports = {
   setSignInUa, signInUa: () => SIGNIN_UA, isSignInHost,
-  init, attach, info, resetStats, allowedSites, addAllowedSites, setSiteAllowed, wasUpgraded, allowHttp, stripTracking,
+  init, attach, info, wouldBlock, resetStats, allowedSites, addAllowedSites, setSiteAllowed, wasUpgraded, allowHttp, stripTracking,
   onStats: (fn) => listeners.add(fn), site, hostOf,
 };

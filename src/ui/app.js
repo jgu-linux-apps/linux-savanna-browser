@@ -39,6 +39,33 @@ function tabButton(btn, fn) {
 }
 // The active tab IS the address pill; the other tabs sit before and after it. The pill element never moves in the
 // DOM (moving a focused <input> would blur it), only the inactive tabs around it are rebuilt.
+// Closing tabs with the mouse freezes the strip (like Chrome/Safari): every item keeps its width and the first one its
+// position, so the next tab slides under the cursor and a second click closes it instead of hitting the address field.
+// The normal layout comes back when the pointer leaves the strip.
+let freeze = null;
+const stripKey = (c) => (c.id === 'pill' ? 'pill' : c.dataset.id);
+function freezeStrip() {
+  const strip = $('strip'), sr = strip.getBoundingClientRect(), kids = [...strip.children];
+  if (!kids.length) return;
+  const w = new Map();
+  for (const c of kids) w.set(stripKey(c), c.getBoundingClientRect().width);
+  freeze = { lead: Math.max(0, kids[0].getBoundingClientRect().left - sr.left), w };
+}
+function applyFreeze() {
+  const strip = $('strip');
+  strip.style.justifyContent = freeze ? 'flex-start' : '';
+  strip.style.paddingLeft = freeze ? freeze.lead + 'px' : '';
+  for (const c of strip.children) {
+    const px = freeze && freeze.w.get(stripKey(c));
+    c.style.flex = px ? '0 0 auto' : ''; c.style.width = px ? px + 'px' : '';
+    c.style.minWidth = px ? '0' : ''; c.style.maxWidth = px ? 'none' : '';
+  }
+}
+function releaseStrip() { if (!freeze) return; freeze = null; applyFreeze(); }
+function closeByMouse(id) { freezeStrip(); applyFreeze(); ui.send('close', id); }
+$('strip').addEventListener('mouseleave', releaseStrip);
+window.addEventListener('resize', releaseStrip);
+
 function renderTabs() {
   const strip = $('strip'), pill = $('pill');
   for (const c of [...strip.children]) if (c !== pill) c.remove();
@@ -47,6 +74,7 @@ function renderTabs() {
   state.tabs.forEach((tb, i) => {
     if (i === ai) return;
     const d = el('div', 'tab' + (tb.loading ? ' loading' : ''));
+    d.dataset.id = tb.id;
     d.title = tb.title;
     d.draggable = true;
     const fav = el('span', 'fav');
@@ -60,10 +88,10 @@ function renderTabs() {
       d.appendChild(a);
     }
     const x = el('button', 'x'); x.appendChild(icon('close')); x.title = S.closeTab || '';
-    tabButton(x, () => ui.send('close', tb.id));
+    tabButton(x, () => closeByMouse(tb.id));
     d.appendChild(x);
     d.addEventListener('mousedown', (e) => { if (e.button === 0) ui.send('activate', tb.id); });
-    d.addEventListener('auxclick', (e) => { if (e.button === 1) ui.send('close', tb.id); });
+    d.addEventListener('auxclick', (e) => { if (e.button === 1) closeByMouse(tb.id); });
     d.addEventListener('contextmenu', (e) => { e.preventDefault(); ui.send('tabMenu', tb.id, e.clientX, e.clientY); });
     d.addEventListener('dragstart', (e) => { dragId = tb.id; d.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; });
     d.addEventListener('dragend', () => { dragId = null; d.classList.remove('dragging'); });
@@ -75,6 +103,7 @@ function renderTabs() {
     });
     if (i < ai) strip.insertBefore(d, pill); else strip.appendChild(d);
   });
+  applyFreeze();
   const act = state.tabs[ai];
   const aud = $('pillaud');
   aud.hidden = !(act && (act.audible || act.muted));
@@ -85,9 +114,13 @@ function renderTabs() {
 }
 $('pill').addEventListener('dragover', (e) => { if (dragId != null) e.preventDefault(); });
 $('pill').addEventListener('drop', (e) => { e.preventDefault(); if (dragId != null) ui.send('moveTab', dragId, state.tabs.findIndex((z) => z.id === state.active)); });
-$('pill').addEventListener('auxclick', (e) => { if (e.button === 1 && e.target !== addr) ui.send('close', state.active); });
-$('pill').addEventListener('contextmenu', (e) => { if (e.target === addr) return; e.preventDefault(); ui.send('tabMenu', state.active, e.clientX, e.clientY); });
-$('pillclose').addEventListener('click', () => ui.send('close', state.active));
+$('pill').addEventListener('auxclick', (e) => { if (e.button === 1 && e.target !== addr) closeByMouse(state.active); });
+$('pill').addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  if (e.target === addr) ui.send('addrMenu', e.clientX, e.clientY, { value: addr.value, s: addr.selectionStart, e: addr.selectionEnd });
+  else ui.send('tabMenu', state.active, e.clientX, e.clientY);
+});
+tabButton($('pillclose'), () => closeByMouse(state.active));
 $('pillaud').addEventListener('click', () => ui.send('mute', state.active));
 $('groupbtn').addEventListener('click', () => { const r = $('groupbtn').getBoundingClientRect(); ui.send('groupMenu', r.left, r.bottom + 4); });
 $('newtab').addEventListener('click', () => ui.send('newTab'));
@@ -153,9 +186,12 @@ const lc = (x) => String(x || '').toLowerCase();
 const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
 const valueOf = (s) => (s.kind === 'search' ? s.title : s.url);
 
+let keepSelection = false;          // focus coming back after an address-menu pick: leave the caret alone
 addr.addEventListener('focus', () => {
+  releaseStrip();
   focusedAddress = true;
   $('pill').classList.add('focus');
+  if (keepSelection) { keepSelection = false; return; }
   setTimeout(() => addr.select(), 0);
 });
 addr.addEventListener('blur', () => {
@@ -163,6 +199,10 @@ addr.addEventListener('blur', () => {
   $('pill').classList.remove('focus');
   closeSuggest();
   addr.value = state.url || '';
+  // The toolbar view itself lost the focus (click into the page, another window): let go of the field for real.
+  // Otherwise Chromium hands the focus back to it on the next click anywhere in the toolbar, the pill widens under
+  // the cursor and that click (e.g. on a tab's "x") lands somewhere else. main focuses the field again when it wants it.
+  if (!document.hasFocus()) setTimeout(() => { if (document.activeElement === addr && !focusedAddress) addr.blur(); }, 0);
 });
 
 // can `topHit` complete what is typed now?
@@ -268,7 +308,8 @@ function showSuggest() {
       ui.send(e.button === 1 ? 'open' : 'navigate', v, 'background');
       addr.blur();
     });
-    r.addEventListener('mouseenter', () => { selIndex = i; paintSel(); });
+    // hover only highlights (CSS); it must not move the keyboard selection: the list often opens under a resting
+    // cursor, and Enter would then run the row under it (e.g. the search row) instead of the inline completion
     box.appendChild(r);
   });
   paintSel();
@@ -547,6 +588,18 @@ ui.on('focusAddress', (soft) => {
   focusedAddress = true;              // also when the OS window is not focused yet (no focus event then)
   $('pill').classList.add('focus');
   addr.select();
+});
+// result of the address-field context menu (see ui:addrMenu in main.js)
+ui.on('addrEdit', (d) => {
+  keepSelection = document.activeElement !== addr;
+  addr.focus(); keepSelection = false;
+  focusedAddress = true; $('pill').classList.add('focus');
+  if (typeof d.value === 'string') addr.value = d.value;
+  if (d.select) { addr.select(); return; }
+  if (typeof d.text !== 'string') { if (d.e > d.s) addr.setSelectionRange(d.s, d.e); return; }
+  addr.setRangeText(d.text, d.s, d.e, 'end');
+  if (d.go) { if (addr.value.trim()) { closeSuggest(); ui.send('navigate', addr.value); addr.blur(); } return; }
+  addr.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: d.kind || 'insertFromPaste' }));
 });
 ui.on('find', openFind);
 ui.on('found', (r) => {
