@@ -228,7 +228,20 @@ function downloadsState() {
   const total = active.reduce((a, d) => a + (d.total || 0), 0), got = active.reduce((a, d) => a + d.received, 0);
   return { any: downloads.length > 0, active: active.length, progress: total ? got / total : (active.length ? -1 : 1) };
 }
-function broadcastDownloads() { for (const w of wins) w.ui('downloads', downloadsState()); }
+// dock icon: bar = bytes of all active downloads, badge = how many. Unknown sizes pulse (the dock has no such mode).
+const dock = require('./dockEntry').create({ appId: pkg.desktopName || 'linux-savanna-browser.desktop', log: (m) => console.warn('[dock]', m) });
+let dockPulse = null;
+function updateDock(s) {
+  if (!s.active) { clearInterval(dockPulse); dockPulse = null; dock.update(null, 0); return; }
+  const unknown = downloads.some((d) => d.state === 'progressing' && !d.total);   // a full bar would lie
+  if (!unknown && s.progress >= 0) { clearInterval(dockPulse); dockPulse = null; dock.update(s.progress, s.active); return; }
+  if (!dockPulse) {
+    let i = 0;
+    dockPulse = setInterval(() => dock.update(((i++ % 9) + 1) / 10, downloadsState().active), 400);
+    dockPulse.unref();
+  }
+}
+function broadcastDownloads() { const s = downloadsState(); for (const w of wins) w.ui('downloads', s); updateDock(s); }
 
 // ---------------------------------------------------------------- windows and tabs
 const wins = new Set();
@@ -1866,6 +1879,7 @@ function linkNotice(w, url) {
 
 app.on('before-quit', () => {
   icloud.stop();
+  dock.close();   // the dock also drops our entry once we leave the bus
   require('./keyring').stop();
   saveSession();
   passwords.flush();
@@ -1912,7 +1926,7 @@ app.whenReady().then(async () => {
   scheduleProfileBackups();
   if (!process.env.SAVANNA_TEST_DRIVER) { setTimeout(icloudAutoCheck, 60000); setInterval(icloudAutoCheck, 30 * 60 * 1000); }
   if (process.env.SAVANNA_TEST_DRIVER) {   // UI tests only (tests/driver.js); never set in normal use
-    require(path.resolve(process.env.SAVANNA_TEST_DRIVER))({ cards, icloudAutoCheck, passwords, wins, Win, bookmarks, shield, settings, setSettings, NEWTAB, drm: () => drmReady, checkUpdates, toggleDark: toggleDarkForSite });
+    require(path.resolve(process.env.SAVANNA_TEST_DRIVER))({ cards, icloudAutoCheck, passwords, wins, Win, bookmarks, shield, settings, setSettings, NEWTAB, drm: () => drmReady, checkUpdates, toggleDark: toggleDarkForSite, dock });
   }
 });
 

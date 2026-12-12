@@ -1,6 +1,6 @@
 # Savanna: plan kolejnych wersji
 
-Stan: 2026-12-06 (wersja 0.5.20). Przeglądarka jest tylko do Twojego użytku, dopóki nie będzie dopracowana.
+Stan: 2026-12-06 (wersja 0.5.21). Przeglądarka jest tylko do Twojego użytku, dopóki nie będzie dopracowana.
 Kopiujemy układ, zachowanie i funkcje Safari. Nazwa, ikona i grafiki zostają nasze (bez logo i znaków Apple).
 Obecny wygląd Ci odpowiada, więc zmiany wyglądu idą dalej w kolejce.
 
@@ -34,7 +34,7 @@ Obecny wygląd Ci odpowiada, więc zmiany wyglądu idą dalej w kolejce.
 - Zaszyfrowany profil (zakładki, hasła, historia, ustawienia) z własnym hasłem profilu: kopia lokalna + iCloud Drive → Savanna,
   automatycznie raz na dobę; przywracanie z iCloud albo z pliku (pusta Savanna = odtworzenie 1:1, inaczej scalenie).
 
-## 0.4.1–0.5.20 (zrobione)
+## 0.4.1–0.5.21 (zrobione)
 - Podmenu z opóźnieniem i obok menu; krótsze „Zakładki”.
 - Logowanie dwuetapowe (Google, Apple, Microsoft): podpowiedź przy samym e-mailu, hasło wpisuje się na następnym ekranie.
 - **Logowanie do Google działa** (oryginalny identyfikator Electrona na stronach Google/YouTube).
@@ -58,6 +58,7 @@ Obecny wygląd Ci odpowiada, więc zmiany wyglądu idą dalej w kolejce.
 - 0.5.17: karta otwarta przez stronę zostaje po zamknięciu karty, która ją otworzyła.
 - 0.5.18: linki z innych aplikacji (WhazzApp, Google Chat, Viber…) otwierają się w Savannie (launcher usuwa odziedziczone `CHROME_DESKTOP`).
 - 0.5.19–0.5.20: gdy GNOME nie pozwala oknu wyjść na wierzch, powiadomienie „Otwarto w Savannie” pokazuje okno po kliknięciu.
+- 0.5.21: postęp pobierania na ikonie w docku (pasek z sumy bajtów + liczba pobrań), przez sygnał Unity LauncherEntry na stałym połączeniu D-Bus.
 
 ## 0.6 – codzienna wygoda (następne, proponowane)
 1. Lista pobranych (`savanna://downloads`). (Historia: zrobiona w 0.5.7.)

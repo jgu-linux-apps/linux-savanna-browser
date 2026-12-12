@@ -22,7 +22,7 @@ B=$ROOT/build/${P}_${V}_amd64
 rm -rf "$ROOT/build" && mkdir -p "$B"/DEBIAN "$B/opt/$P/resources/app" "$B"/usr/bin "$B"/usr/share/applications "$B"/etc/apparmor.d "$B/usr/share/doc/$P" "$B/usr/lib/$P" "$B"/etc/xdg/autostart
 rsync -a --exclude resources/app --exclude resources/default_app.asar "$RT/" "$B/opt/$P/"
 mv "$B/opt/$P/electron" "$B/opt/$P/$P"
-cp -a "$SRC"/{package.json,main.js,store.js,settings.js,i18n.js,shield.js,shieldSafe.js,bookmarks.js,importers.js,updater.js,passwords.js,pwimport.js,safariExport.js,zip.js,icloud.js,icloud_drive.py,keyring.js,keyring_store.py,profile.js,cards.js,keyring_lookup.py,pagePreload.js,uiPreload.js,ui,pages} "$B/opt/$P/resources/app/"
+cp -a "$SRC"/{package.json,main.js,store.js,settings.js,i18n.js,shield.js,shieldSafe.js,dockEntry.js,bookmarks.js,importers.js,updater.js,passwords.js,pwimport.js,safariExport.js,zip.js,icloud.js,icloud_drive.py,keyring.js,keyring_store.py,profile.js,cards.js,keyring_lookup.py,pagePreload.js,uiPreload.js,ui,pages} "$B/opt/$P/resources/app/"
 mkdir -p "$B/opt/$P/resources/app/assets" && cp "$SRC"/assets/*.svg "$SRC"/assets/*.png "$B/opt/$P/resources/app/assets/"
 cp -a "$SRC/node_modules" "$B/opt/$P/resources/app/"
 for s in 48 64 128 256 512; do mkdir -p "$B/usr/share/icons/hicolor/${s}x${s}/apps"; cp "$SRC/assets/icon-light-$s.png" "$B/usr/share/icons/hicolor/${s}x${s}/apps/$P.png"; done

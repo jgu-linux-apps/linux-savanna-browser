@@ -180,6 +180,14 @@ module.exports = async (api) => {
         s.setHeader('content-disposition', 'attachment; filename="Safari Export 2026-11-25.zip"');
         return s.end(fs.readFileSync(api.testZip));
       }
+      if (q.url.startsWith('/slow/')) {   // a slow download: 8 chunks over ~2.4 s; /slow/nosize sends no length
+        const chunk = Buffer.alloc(64 * 1024, 0x61), n = 8;
+        s.setHeader('content-type', 'application/octet-stream');
+        s.setHeader('content-disposition', 'attachment; filename="slow-' + (q.url.includes('nosize') ? 'nosize' : 'sized') + '.bin"');
+        if (!q.url.includes('nosize')) s.setHeader('content-length', String(chunk.length * n));
+        let i = 0; const t = setInterval(() => { s.write(chunk); if (++i === n) { clearInterval(t); s.end(); } }, 300);
+        return;
+      }
       s.setHeader('content-type', 'text/html; charset=utf-8'); s.end(pages[q.url.split('?')[0]] || 'x');
     });
     await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -667,6 +675,21 @@ z.close()`, zipPath]);
       note('secondInstanceOk', !!t2 && w.tabs.length === n0 + 1 && w.active === t2 && mainErrors.length === errs0);
       if (t2) w.closeTab(t2);
       await wait(600);
+    }
+    // ---- downloads show on the dock icon: a bar for the bytes, a badge with the count, both gone when done
+    {
+      const seen = [];
+      const watch = setInterval(() => seen.push(api.dock.state().last), 100);
+      const wc = w.active.view.webContents;
+      wc.downloadURL(api.testBase + '/slow/sized'); wc.downloadURL(api.testBase + '/slow/nosize');
+      for (let i = 0; i < 80 && !(seen.length > 5 && seen[seen.length - 1] === 'null|0'); i++) await wait(100);
+      await wait(300); clearInterval(watch);
+      const parsed = seen.filter(Boolean).map((k) => k.split('|'));
+      const twoBar = parsed.some(([p, c]) => c === '2' && p !== 'null' && +p > 0 && +p < 1);
+      const end = api.dock.state();
+      note('dockProgress', { samples: [...new Set(seen)].slice(0, 12), end, });
+      const fullWhileBusy = parsed.some(([p, c]) => c === '2' && p === '1');   // not 100 % while a sizeless download runs
+      note('dockProgressOk', twoBar && !fullWhileBusy && end.last === 'null|0' && end.ready);
     }
     // ---- history page
     openHistory: {
