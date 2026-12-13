@@ -71,7 +71,7 @@ profile linux-savanna-browser /opt/linux-savanna-browser/linux-savanna-browser f
 X
 cat > "$B/DEBIAN/control" <<X
 Package: $P
-Version: $V
+Version: $(printf %s "$V" | tr - "~")
 Section: web
 Priority: optional
 Architecture: amd64
@@ -122,8 +122,8 @@ chmod 755 "$B/DEBIAN/postinst" "$B/DEBIAN/prerm" "$B/DEBIAN/postrm"
 cp "$ROOT/README.md" "$ROOT/LICENSE" "$B/usr/share/doc/$P/" 2>/dev/null || true
 find "$B" -type d -exec chmod 755 {} +
 mkdir -p "$ROOT/dist"
-dpkg-deb -Zxz --root-owner-group --build "$B" "$ROOT/dist/" >/dev/null
-OUT=$ROOT/dist/${P}_${V}_amd64.deb
+OUT=$ROOT/dist/${P}_${V}_amd64.deb   # file name keeps 0.6.0-beta; the package Version says 0.6.0~beta
+dpkg-deb -Zxz --root-owner-group --build "$B" "$OUT" >/dev/null
 DEST=$HOME/Pobrane/apki_claude/$P
 mkdir -p "$DEST"
 if [ -e "$DEST/$(basename "$OUT")" ]; then echo "NOT copied: $DEST/$(basename "$OUT") already exists - bump the version"; else cp "$OUT" "$DEST/"; echo "copied to $DEST/"; fi

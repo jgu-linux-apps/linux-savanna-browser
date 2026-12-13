@@ -35,6 +35,8 @@ const DEFAULTS = {
   profileLastUpload: 0,
   darkMode: 'system',      // system | always | off: dark mode for web pages
   darkToggled: [],         // sites where the user flipped dark mode for this site
+  downloadDir: '',         // '' = the system Downloads folder
+  downloadAsk: false,      // ask where to save every download
 };
 
 const settings = Object.assign({}, DEFAULTS, readJSON('settings.json', {}));

@@ -154,6 +154,28 @@ body.private .pop { --fg: #17122e; --fg2: rgba(23, 18, 46, .80); --fg3: rgba(23,
 .sg .st { flex: 0 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 55%; }
 .sg .su { flex: 1; color: var(--fg3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
 #shieldpop { width: 320px; padding: 16px; }
+#dlpop { width: 360px; padding: 12px 12px 10px; }
+#dlpop .hd { display: flex; align-items: center; justify-content: space-between; margin: 0 4px 8px; }
+#dlpop h3 { margin: 0; font-size: 15px; }
+#dlpop .link { font-size: 12px; margin-top: 0; }
+#dlpop .list { max-height: 320px; overflow: auto; }
+#dlpop .none { color: var(--fg2); padding: 10px 4px 14px; }
+#dlpop .dli { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 10px; }
+#dlpop .dli.peek { background: var(--accent-soft); }
+#dlpop .dli > svg { width: 26px; height: 26px; flex: none; color: var(--accent); }
+#dlpop .dlt { flex: 1; min-width: 0; }
+#dlpop .dln { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+#dlpop .dls { color: var(--fg2); font-size: 12px; }
+#dlpop .dls.bad { color: #d64545; }
+#dlpop .bar { height: 4px; border-radius: 2px; background: var(--line); margin-top: 5px; overflow: hidden; }
+#dlpop .bar i { display: block; height: 100%; background: var(--accent); }
+#dlpop .bar.pulse i { width: 30%; animation: dlpulse 1.2s ease-in-out infinite alternate; }
+@keyframes dlpulse { from { margin-left: 0; } to { margin-left: 70%; } }
+#dlpop .dlb { display: flex; gap: 4px; flex: none; }
+#dlpop .dlb button { border: 0; border-radius: 7px; padding: 4px 9px; font: inherit; font-size: 12px; background: var(--hover); color: var(--fg); cursor: default; }
+#dlpop .dlb button:hover { background: var(--accent-soft); }
+#dlpop .dlb button.pri { background: var(--accent); color: #fff; }
+#dlpop .ft { border-top: 1px solid var(--line); margin-top: 6px; padding: 8px 4px 0; }
 #shieldpop h3 { margin: 0 0 2px; font-size: 15px; display: flex; align-items: center; gap: 8px; }
 #shieldpop h3 svg { color: var(--accent); fill: var(--accent-soft); width: 22px; height: 22px; }
 #shieldpop .site { color: var(--fg2); margin-bottom: 14px; }

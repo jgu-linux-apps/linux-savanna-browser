@@ -186,6 +186,8 @@ ready(async () => {
   document.title = S.bmTitle;
   const h = location.hash.slice(1);
   if (h && h !== 'import') current = h;
+  const ed = new URLSearchParams(location.search).get('edit');   // "Edit" from the bookmarks bar menu
+  if (ed) editing = ed;
   await render();
   await loadSources();
   if (h === 'import') document.getElementById('import').scrollIntoView();

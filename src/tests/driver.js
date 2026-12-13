@@ -691,6 +691,68 @@ z.close()`, zipPath]);
       const fullWhileBusy = parsed.some(([p, c]) => c === '2' && p === '1');   // not 100 % while a sizeless download runs
       note('dockProgressOk', twoBar && !fullWhileBusy && end.last === 'null|0' && end.ready);
     }
+    // ---- downloads popover: open / show in folder per file, the automatic "peek" after a download, dock menu, folder setting
+    {
+      const { shell } = require('electron');
+      const opened = [];
+      const [o1, o2] = [shell.openPath, shell.showItemInFolder];
+      shell.openPath = async (p) => { opened.push(['open', p]); return ''; };
+      shell.showItemInFolder = (p) => { opened.push(['show', p]); };
+      const cw = w.chrome.webContents;
+      const js = (code) => cw.executeJavaScript(code);
+      await js("document.getElementById('dl').click()"); await wait(500);
+      const pop = await js(`(() => { const rows = [...document.querySelectorAll('#dlpop .dli')]; return { shown: !document.getElementById('dlpop').hidden,
+        rows: rows.map((r) => [r.querySelector('.dln').textContent, [...r.querySelectorAll('.dlb button')].map((b) => b.dataset.act).join(',')]) }; })()`);
+      const full = w.overlay;
+      await shot(w, '28-downloads-popover');
+      await js(`[...document.querySelectorAll('#dlpop .dli')].find((r) => /slow-sized/.test(r.textContent)).querySelector('[data-act=open]').click()`); await wait(400);
+      const afterOpen = { hidden: await js("document.getElementById('dlpop').hidden"), overlay: w.overlay };
+      await js("document.getElementById('dl').click()"); await wait(400);
+      await js(`[...document.querySelectorAll('#dlpop .dli')].find((r) => /slow-sized/.test(r.textContent)).querySelector('[data-act=show]').click()`); await wait(400);
+      note('downloadsPopover', { pop, full, afterOpen, opened: opened.map(([a, p]) => [a, path.basename(p)]) });
+      note('downloadsPopoverOk', pop.shown && full && pop.rows.some(([n, a]) => /slow-sized/.test(n) && a === 'open,show') && afterOpen.hidden && !afterOpen.overlay
+        && opened.some(([a, p]) => a === 'open' && /slow-sized\.bin$/.test(p)) && opened.some(([a, p]) => a === 'show' && /slow-sized\.bin$/.test(p)));
+      // automatic popover after a download: only the top of the window, page stays usable, closes by itself
+      const last = (api.downloadsState ? api.downloadsState().list : [])[0];
+      w.ui('dlPeek', last ? last.id : 1); await wait(700);
+      const peek = { h: w.peekH, overlay: w.overlay, shown: !(await js("document.getElementById('dlpop').hidden")) };
+      fs.writeFileSync(path.join(OUT, '29-downloads-peek-chrome.png'), (await w.chrome.webContents.capturePage()).toPNG());
+      await wait(6500);
+      const peekEnd = { h: w.peekH, shown: !(await js("document.getElementById('dlpop').hidden")) };
+      note('downloadsPeek', { peek, peekEnd });
+      note('downloadsPeekOk', peek.shown && peek.h > 0 && !peek.overlay && !peekEnd.shown && !peekEnd.h);
+      // dock right-click menu: the finished downloads + the Downloads folder
+      const ds = api.dock.state();
+      note('dockMenu', ds);
+      note('dockMenuOk', ds.items >= 3 && ds.ready);
+      // download folder from Settings
+      const dir = path.join(OUT, 'my-downloads'); fs.mkdirSync(dir, { recursive: true });
+      api.setSettings({ downloadDir: dir });
+      w.active.view.webContents.downloadURL(api.testBase + '/slow/sized?2');
+      for (let i = 0; i < 60 && !fs.readdirSync(dir).some((f) => /^slow-sized.*\.bin$/.test(f)); i++) await wait(100);
+      for (let i = 0; i < 60 && api.dock.state().last !== 'null|0'; i++) await wait(100);
+      const files = fs.readdirSync(dir);
+      api.setSettings({ downloadDir: '' });
+      note('downloadDir', files);
+      note('downloadDirOk', files.some((f) => /^slow-sized.*\.bin$/.test(f)));
+      shell.openPath = o1; shell.showItemInFolder = o2;
+    }
+    // ---- right-click a bookmark in the bar: Delete removes it
+    {
+      const b = api.bookmarks.add({ parentId: 'bar', title: 'Usun mnie', url: 'https://example.org/remove-me' });
+      await wait(800);
+      const cw = w.chrome.webContents;
+      await cw.executeJavaScript(`(() => { const b = [...document.querySelectorAll('#bmbar .bm')].find((x) => /Usun mnie/.test(x.textContent));
+        const r = b.getBoundingClientRect(); b.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: r.left + 5, clientY: r.top + 5 })); })()`);
+      await wait(900);
+      const del = require('../i18n').t('bmDelete');
+      const labels = await cw.executeJavaScript("[...document.querySelectorAll('.mi .ml')].map((x) => x.textContent)");
+      await cw.executeJavaScript(`[...document.querySelectorAll('.mi')].find((r) => r.querySelector('.ml').textContent === ${JSON.stringify(del)}).dispatchEvent(new MouseEvent('mouseup', { button: 0 }))`);
+      await wait(800);
+      const gone = !api.bookmarks.findByUrl('https://example.org/remove-me');
+      note('bookmarkContext', { labels, gone, id: b && b.id });
+      note('bookmarkContextOk', labels.includes(del) && gone && !w.overlay);
+    }
     // ---- history page
     openHistory: {
       w.addTab('savanna://history/'); await loaded(w.active.view.webContents); await wait(800);

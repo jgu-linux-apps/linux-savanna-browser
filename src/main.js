@@ -190,8 +190,16 @@ function setupSession(ses, isPrivate) {
 }
 
 // ---------------------------------------------------------------- downloads
-const downloads = [];  // {id, name, path, state, received, total}
+const downloads = [];  // {id, name, path, state, received, total}, newest first
+const dlItems = new Map();   // id -> DownloadItem while it runs (for cancel)
+let dlSeq = 0;
 const saveAs = new Set();
+// where downloads go: the folder from Settings when it still exists, else the system Downloads folder
+function dlDir() {
+  const d = settings.downloadDir;
+  try { if (d && fs.statSync(d).isDirectory()) return d; } catch {}
+  return app.getPath('downloads');
+}
 function uniquePath(dir, name) {
   name = name.replace(/[/\\]/g, '_') || 'download';
   let p = path.join(dir, name);
@@ -201,19 +209,29 @@ function uniquePath(dir, name) {
 }
 function onDownload(item, wc) {
   const url = item.getURL();
-  if (!saveAs.delete(url)) item.setSavePath(uniquePath(app.getPath('downloads'), item.getFilename()));
-  const d = { id: downloads.length + 1, name: item.getFilename(), path: '', state: 'progressing', received: 0, total: item.getTotalBytes() };
+  // "Save link as…" and "Ask where to save" leave the path empty, so Electron shows the save dialog
+  if (saveAs.delete(url) || settings.downloadAsk) item.setSaveDialogOptions({ defaultPath: path.join(dlDir(), item.getFilename()) });
+  else item.setSavePath(uniquePath(dlDir(), item.getFilename()));
+  const d = { id: ++dlSeq, name: item.getFilename(), path: '', state: 'progressing', received: 0, total: item.getTotalBytes() };
   downloads.unshift(d);
-  const push = () => { d.path = item.getSavePath(); d.received = item.getReceivedBytes(); d.total = item.getTotalBytes(); broadcastDownloads(); };
+  dlItems.set(d.id, item);
+  const push = () => { d.path = item.getSavePath(); d.name = d.path ? path.basename(d.path) : d.name; d.received = item.getReceivedBytes(); d.total = item.getTotalBytes(); broadcastDownloads(); };
   item.on('updated', (_e, state) => { d.state = state === 'interrupted' ? 'interrupted' : 'progressing'; push(); });
   item.once('done', (_e, state) => {
-    d.state = state; push();
+    dlItems.delete(d.id);
+    d.state = state;
+    if (state === 'cancelled' && !d.received) { downloads.splice(downloads.indexOf(d), 1); broadcastDownloads(); return; }   // save dialog closed
+    push();
     // a Safari export from the iPhone (e.g. downloaded from icloud.com): offer the import right away
     if (state === 'completed' && SAFARI_EXPORT_RE.test(path.basename(d.path || ''))) {
       const w = (wc && winOf(wc)) || lastFocused || [...wins][0];
       if (w) openPage(w, 'savanna://iphone/?file=' + encodeURIComponent(path.basename(d.path)) + '#local');
       return;
     }
+    if (state === 'cancelled') return;
+    // Safari shows the downloads popover in the window; a notification only when no Savanna window is in front
+    const w = (wc && !wc.isDestroyed() && winOf(wc)) || lastFocused;
+    if (w && !w.base.isDestroyed() && w.base.isFocused()) { w.ui('dlPeek', d.id); return; }
     if (Notification.isSupported()) {
       const n = new Notification({ title: state === 'completed' ? t('downloadDone') : t('downloadFailed'), body: d.name, icon: ICON() });
       n.on('click', () => d.path && shell.showItemInFolder(d.path));
@@ -221,17 +239,29 @@ function onDownload(item, wc) {
     }
   });
   push();
-  void wc;
 }
+const dlById = (id) => downloads.find((d) => d.id === id);
+function dlOpen(id) { const d = dlById(id); if (d && d.state === 'completed' && d.path) shell.openPath(d.path).then((err) => err && console.warn('[downloads]', err)); }
+function dlShow(id) { const d = dlById(id); if (d && d.path && fs.existsSync(d.path)) shell.showItemInFolder(d.path); else shell.openPath(dlDir()); }
+function dlCancel(id) { const it = dlItems.get(id); if (it) it.cancel(); }
+function dlClear() { for (let i = downloads.length - 1; i >= 0; i--) if (downloads[i].state !== 'progressing') downloads.splice(i, 1); broadcastDownloads(); }
+function openDownloadsFolder() { shell.openPath(dlDir()); }
 function downloadsState() {
   const active = downloads.filter((d) => d.state === 'progressing');
   const total = active.reduce((a, d) => a + (d.total || 0), 0), got = active.reduce((a, d) => a + d.received, 0);
-  return { any: downloads.length > 0, active: active.length, progress: total ? got / total : (active.length ? -1 : 1) };
+  return {
+    any: downloads.length > 0, active: active.length, progress: total ? got / total : (active.length ? -1 : 1),
+    list: downloads.slice(0, 20).map(({ id, name, state, received, total: size }) => ({ id, name, state, received, total: size })),
+  };
 }
 // dock icon: bar = bytes of all active downloads, badge = how many. Unknown sizes pulse (the dock has no such mode).
+// Right-click on the icon: the last finished downloads and the Downloads folder.
 const dock = require('./dockEntry').create({ appId: pkg.desktopName || 'linux-savanna-browser.desktop', log: (m) => console.warn('[dock]', m) });
 let dockPulse = null;
 function updateDock(s) {
+  const recent = downloads.filter((d) => d.state === 'completed').slice(0, 5);
+  dock.setMenu([...recent.map((d) => ({ label: d.name, click: () => dlOpen(d.id) })), ...(recent.length ? [{ type: 'separator' }] : []),
+    { label: t('openDownloads'), click: openDownloadsFolder }]);
   if (!s.active) { clearInterval(dockPulse); dockPulse = null; dock.update(null, 0); return; }
   const unknown = downloads.some((d) => d.state === 'progressing' && !d.total);   // a full bar would lie
   if (!unknown && s.progress >= 0) { clearInterval(dockPulse); dockPulse = null; dock.update(s.progress, s.active); return; }
@@ -365,7 +395,8 @@ class Win {
     if (this.base.isDestroyed()) return;
     const [w, h] = this.base.getContentSize();
     const top = this.htmlFs ? 0 : this.chromeH;
-    this.chrome.setBounds(this.overlay ? { x: 0, y: 0, width: w, height: h } : { x: 0, y: 0, width: w, height: this.htmlFs ? 0 : top });
+    this.chrome.setBounds(this.overlay ? { x: 0, y: 0, width: w, height: h }
+      : { x: 0, y: 0, width: w, height: this.htmlFs ? 0 : Math.min(h, top + (this.peekH || 0)) });
     this.chrome.setVisible(!this.htmlFs);
     for (const tab of this.tabs) {
       if (tab === this.active) tab.view.setBounds({ x: 0, y: top, width: w, height: Math.max(0, h - top) });
@@ -727,6 +758,7 @@ function showMenu(w, template, x, y, { wc = null, align = 'left' } = {}) {
     return {
       id, label: String(it.label ?? ''), accel: it.accelerator || '', enabled: it.enabled !== false,
       checked: it.type === 'checkbox' ? !!it.checked : undefined, submenu: it.submenu ? conv(it.submenu) : undefined,
+      bm: it.bm,
     };
   });
   w.setOverlay(true);   // full-window layer first, so the menu can use the whole height
@@ -813,7 +845,7 @@ function handleKeys(e, input, w) {
     if (lower === 'o' && shift) return run(() => openPage(w, 'savanna://bookmarks/'));
     if (lower === 'f') return run(() => w.ui('find'));
     if (lower === 'p') return run(() => wc && wc.print());
-    if (lower === 'j') return run(() => shell.openPath(app.getPath('downloads')));
+    if (lower === 'j') return run(openDownloadsFolder);
     if (lower === 'q') return run(() => app.quit());
     if (lower === 'i' && shift) return run(() => wc && wc.toggleDevTools());
     if (k === '=' || k === '+') return run(() => tab && zoom(tab, 1));
@@ -868,8 +900,8 @@ function toggleBookmark(w) {
 // ---------------------------------------------------------------- menus from the toolbar
 function bookmarkMenuItems(w, nodes) {
   return nodes.map((n) => n.type === 'folder'
-    ? { label: n.title || '…', submenu: n.children.length ? bookmarkMenuItems(w, n.children) : [{ label: t('bmEmpty'), enabled: false }] }
-    : { label: (n.title || n.url).slice(0, 70), click: () => AWC(w) && AWC(w).loadURL(n.url) });
+    ? { label: n.title || '…', bm: n.id, submenu: n.children.length ? bookmarkMenuItems(w, n.children) : [{ label: t('bmEmpty'), enabled: false }] }
+    : { label: (n.title || n.url).slice(0, 70), click: () => AWC(w) && AWC(w).loadURL(n.url), bm: n.id });
 }
 
 const nameCallbacks = new Map();
@@ -919,7 +951,7 @@ function mainMenu(w, x, y) {
     { label: t('passwords'), click: () => openPage(w, 'savanna://passwords/') },
     { label: t('cardsMenu'), click: () => openPage(w, 'savanna://cards/') },
     { label: t('iphoneMenu'), click: () => openPage(w, 'savanna://iphone/') },
-    { label: t('openDownloads'), accelerator: 'Ctrl+J', click: () => shell.openPath(app.getPath('downloads')) },
+    { label: t('openDownloads'), accelerator: 'Ctrl+J', click: openDownloadsFolder },
     { type: 'separator' },
     { label: `${t('zoomOut')}`, accelerator: 'Ctrl+-', enabled: !!tab, click: () => zoom(tab, -1) },
     { label: `${t('zoomReset')} (${wc ? Math.round(wc.getZoomFactor() * 100) : 100}%)`, accelerator: 'Ctrl+0', enabled: !!tab, click: () => zoom(tab, 0) },
@@ -1083,15 +1115,34 @@ ipcMain.on('ui:barFolder', (e, id, x, y) => {
   const items = node.children.length ? bookmarkMenuItems(w, node.children) : [{ label: t('bmEmpty'), enabled: false }];
   showMenu(w, items, x, y);
 });
-ipcMain.on('ui:downloadsMenu', (e, x, y) => {
-  const w = W(e); if (!w) return;
-  const items = downloads.slice(0, 12).map((d) => ({
-    label: `${d.name}${d.state === 'progressing' ? `  ${d.total ? Math.round(100 * d.received / d.total) + '%' : '…'}` : d.state === 'completed' ? '' : '  ⚠'}`,
-    enabled: d.state === 'completed', click: () => shell.openPath(d.path),
-  }));
-  items.push({ type: 'separator' }, { label: t('openDownloads'), accelerator: 'Ctrl+J', click: () => shell.openPath(app.getPath('downloads')) });
-  showMenu(w, items, x, y, { align: 'right' });
+// downloads popover (toolbar button and the automatic one after a download): actions on one file
+ipcMain.on('ui:dl', (_e, action, id) => {
+  if (action === 'open') dlOpen(id);
+  else if (action === 'show') dlShow(id);
+  else if (action === 'cancel') dlCancel(id);
+  else if (action === 'clear') dlClear();
+  else if (action === 'folder') openDownloadsFolder();
 });
+// a popover that is shown without a click (after a download) covers only the top of the window, not the whole page
+ipcMain.on('ui:peek', (e, h) => { const w = W(e); if (w) { w.peekH = Math.max(0, Math.min(800, h | 0)); if (w.peekH) w.base.contentView.addChildView(w.chrome); w.layout(); } });
+// right-click on a bookmark in the bar (or in a bar folder's menu)
+function bookmarkContext(w, id, x, y) {
+  const [n, parent] = bookmarks.find(id);
+  if (!n) return;
+  const items = n.type === 'url'
+    ? [{ label: t('bmOpen'), click: () => AWC(w) && AWC(w).loadURL(n.url) }, { label: t('bmOpenNewTab'), click: () => w.addTab(n.url) }, { type: 'separator' }]
+    : [];
+  items.push({ label: t('bmEdit'), click: () => openPage(w, `savanna://bookmarks/?edit=${encodeURIComponent(n.id)}#${encodeURIComponent(parent ? parent.id : 'bar')}`) });
+  items.push({ label: t('bmDelete'), click: async () => {
+    if (n.type === 'folder' && n.children.length) {
+      const r = await dialog.showMessageBox(w.base, { type: 'question', buttons: [t('bmDelete'), t('bmCancel')], defaultId: 1, cancelId: 1, message: t('bmFolderDeleteConfirm', n.title) });
+      if (r.response !== 0) return;
+    }
+    bookmarks.remove(n.id);
+  } });
+  showMenu(w, items, x, y);
+}
+ipcMain.on('ui:bmContext', (e, id, x, y) => { const w = W(e); if (w) bookmarkContext(w, id, x, y); });
 ipcMain.on('ui:find', (e, text, opts) => {
   const w = W(e); const wc = AWC(w); if (!wc) return;
   if (!text) { wc.stopFindInPage('clearSelection'); w.ui('found', { active: 0, total: 0 }); return; }
@@ -1392,6 +1443,14 @@ page('import:html', async (e) => {
 });
 page('settings:get', () => ({ settings, search: Object.fromEntries(Object.entries(SEARCH).map(([k, v]) => [k, v.name])) }));
 page('settings:set', (_e, patch) => setSettings(patch));
+page('downloads:dir', () => ({ dir: dlDir(), custom: !!settings.downloadDir && dlDir() === settings.downloadDir }));
+page('downloads:pickDir', async (e) => {
+  const w = winOf(e.sender);
+  const r = await dialog.showOpenDialog(w ? w.base : undefined, { defaultPath: dlDir(), properties: ['openDirectory', 'createDirectory'] });
+  if (!r.canceled && r.filePaths[0]) setSettings({ downloadDir: r.filePaths[0] });
+  return { dir: dlDir(), custom: !!settings.downloadDir };
+});
+page('downloads:resetDir', () => { setSettings({ downloadDir: '' }); return { dir: dlDir(), custom: false }; });
 page('about', () => ({ version: pkg.version, date: pkg.releaseDate, chrome: process.versions.chrome, electron: process.versions.electron, drm: drmReady, shield: shield.info(-1, '') }));
 page('cards:list', () => cards.list());
 page('cards:add', (_e, a) => cards.add(a || {}));
@@ -1451,7 +1510,7 @@ page('pwimport:csv', async (e) => {
 const SAFARI_EXPORT_RE = /^Safari Export.*\.zip$/i;
 // Safari exports already in the Downloads folder (newest first, last 14 days)
 function localExports() {
-  const dir = app.getPath('downloads');
+  const dir = dlDir();
   let names = [];
   try { names = fs.readdirSync(dir); } catch { return []; }
   return names.filter((n) => SAFARI_EXPORT_RE.test(n)).map((n) => {
@@ -1461,7 +1520,7 @@ function localExports() {
 }
 function openLocalExport(name) {
   if (!SAFARI_EXPORT_RE.test(name) || name.includes('/')) throw new Error('not allowed');
-  const file = path.join(app.getPath('downloads'), name);
+  const file = path.join(dlDir(), name);
   const data = safariExport.read(file);
   iphonePending = { file, data };
   return { file: name, counts: safariExport.count(data), files: data.files, ignored: data.ignored.length };
@@ -1487,7 +1546,7 @@ page('iphone:choose', async (e) => {
   const w = winOf(e.sender);
   const r = process.env.SAVANNA_TEST_IPHONE_ZIP   // UI tests only
     ? { canceled: false, filePaths: [process.env.SAVANNA_TEST_IPHONE_ZIP] }
-    : await dialog.showOpenDialog(w ? w.base : undefined, { defaultPath: app.getPath('downloads'), properties: ['openFile'],
+    : await dialog.showOpenDialog(w ? w.base : undefined, { defaultPath: dlDir(), properties: ['openFile'],
       filters: [{ name: 'Safari Export (ZIP)', extensions: ['zip'] }] });
   if (r.canceled || !r.filePaths[0]) return null;
   const data = safariExport.read(r.filePaths[0]);
@@ -1533,7 +1592,7 @@ page('iphone:export', async (e, opts = {}) => {
   const w = winOf(e.sender);
   const day = new Date().toISOString().slice(0, 10);
   const target = process.env.SAVANNA_TEST_EXPORT_ZIP || (await dialog.showSaveDialog(w ? w.base : undefined, {
-    defaultPath: path.join(app.getPath('downloads'), `Savanna Export ${day}.zip`), filters: [{ name: 'ZIP', extensions: ['zip'] }] })).filePath;
+    defaultPath: path.join(dlDir(), `Savanna Export ${day}.zip`), filters: [{ name: 'ZIP', extensions: ['zip'] }] })).filePath;
   if (!target) return null;
   const entries = [];
   if (opts.bookmarks) entries.push({ name: 'Savanna Export/Bookmarks.html', data: bookmarks.exportHtml() });
@@ -1893,6 +1952,7 @@ app.on('web-contents-created', (_e, wc) => {
 });
 
 app.whenReady().then(async () => {
+  updateDock(downloadsState());   // registers the dock's right-click menu (Downloads folder) right away
   i18n.setLanguage(settings.language, app.getLocale());
   nativeTheme.themeSource = 'system';
   Menu.setApplicationMenu(null);
@@ -1926,7 +1986,7 @@ app.whenReady().then(async () => {
   scheduleProfileBackups();
   if (!process.env.SAVANNA_TEST_DRIVER) { setTimeout(icloudAutoCheck, 60000); setInterval(icloudAutoCheck, 30 * 60 * 1000); }
   if (process.env.SAVANNA_TEST_DRIVER) {   // UI tests only (tests/driver.js); never set in normal use
-    require(path.resolve(process.env.SAVANNA_TEST_DRIVER))({ cards, icloudAutoCheck, passwords, wins, Win, bookmarks, shield, settings, setSettings, NEWTAB, drm: () => drmReady, checkUpdates, toggleDark: toggleDarkForSite, dock });
+    require(path.resolve(process.env.SAVANNA_TEST_DRIVER))({ cards, icloudAutoCheck, passwords, wins, Win, bookmarks, shield, settings, setSettings, NEWTAB, drm: () => drmReady, checkUpdates, toggleDark: toggleDarkForSite, dock, downloadsState });
   }
 });
 

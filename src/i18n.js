@@ -101,6 +101,9 @@ const EN = {
   // downloads
   linkOpened: 'Opened in Savanna', linkOpenedBody: '%s — click to show the window',
   downloadDone: 'Download complete', downloadFailed: 'Download failed', downloadStarted: 'Downloading',
+  dlOpen: 'Open', dlShow: 'Show in folder', dlClear: 'Clear list', dlNone: 'No downloads', dlFailedShort: 'Failed', dlCancel: 'Cancel',
+  setDlDir: 'Save downloads to', setDlChange: 'Change…', setDlAsk: 'Ask where to save each file', setDlReset: 'Use Downloads',
+  bmOpen: 'Open', bmOpenNewTab: 'Open in new tab', bmEditAll: 'Edit bookmarks…',
   // pages
   newtabTitle: 'New tab', favorites: 'Favorites', frequentlyVisited: 'Frequently visited', emptyFavorites: 'Add pages to the bookmarks bar to see them here.',
   privacyReport: 'Privacy report', trackersBlockedTotal: 'trackers and ads blocked since %s',
@@ -236,6 +239,9 @@ const PL = {
   'perm_display-capture': 'udostępnić Twój ekran', perm_openExternal: 'otworzyć zewnętrzną aplikację', perm_other: 'użyć „%s”',
   linkOpened: 'Otwarto w Savannie', linkOpenedBody: '%s — kliknij, aby pokazać okno',
   downloadDone: 'Pobieranie zakończone', downloadFailed: 'Pobieranie nie powiodło się', downloadStarted: 'Pobieranie',
+  dlOpen: 'Otwórz', dlShow: 'Pokaż w folderze', dlClear: 'Wyczyść listę', dlNone: 'Brak pobranych plików', dlFailedShort: 'Nie powiodło się', dlCancel: 'Anuluj',
+  setDlDir: 'Zapisuj pobrane pliki w', setDlChange: 'Zmień…', setDlAsk: 'Pytaj, gdzie zapisać każdy plik', setDlReset: 'Przywróć Pobrane',
+  bmOpen: 'Otwórz', bmOpenNewTab: 'Otwórz w nowej karcie', bmEditAll: 'Edytuj zakładki…',
   newtabTitle: 'Nowa karta', favorites: 'Ulubione', frequentlyVisited: 'Często odwiedzane', emptyFavorites: 'Dodaj strony do paska zakładek, a pojawią się tutaj.',
   privacyReport: 'Raport prywatności', trackersBlockedTotal: 'zablokowanych trackerów i reklam od %s',
   bmTitle: 'Zakładki', bmSearch: 'Szukaj w zakładkach', bmNewFolder: 'Nowy folder', bmEmpty: 'Ten folder jest pusty.',

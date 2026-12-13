@@ -17,3 +17,5 @@
 @media (prefers-color-scheme: dark) { .warnl { color: #f59e0b; } }
 #p-off, #p-on, #r-unlock, #r-choose { display: flex; flex-direction: column; gap: 10px; }
 #p-off[hidden], #p-on[hidden], #r-unlock[hidden], #r-choose[hidden] { display: none; }
+.setting .btns { display: flex; gap: 8px; flex: none; }
+#dldir .hint { word-break: break-all; }

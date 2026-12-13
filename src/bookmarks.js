@@ -158,6 +158,6 @@ function exportHtml() {
 }
 
 module.exports = {
-  get: () => data, replace, isEmpty, add, addFolder, update, remove, move, findByUrl, importTree, search, exportHtml,
+  get: () => data, find: (id) => find(id), replace, isEmpty, add, addFolder, update, remove, move, findByUrl, importTree, search, exportHtml,
   onChange: (fn) => listeners.add(fn),
 };

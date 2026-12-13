@@ -30,12 +30,33 @@ function select(key, title, options, hint, restart) {
   return r;
 }
 
+// where downloads are saved: the folder path, "Change…" (folder picker) and, for a custom folder, back to Downloads
+async function downloadDirRow() {
+  const r = el('div', 'setting');
+  r.id = 'dldir';
+  const txt = el('div', 'txt');
+  txt.appendChild(el('div', '', S.setDlDir));
+  const hint = el('div', 'hint');
+  txt.appendChild(hint);
+  const btns = el('div', 'btns');
+  const show = (info) => {
+    hint.textContent = info.dir;
+    btns.textContent = '';
+    if (info.custom) { const b = el('button', 'btn', S.setDlReset); b.addEventListener('click', async () => show(await savanna.call('downloads:resetDir'))); btns.appendChild(b); }
+    const c = el('button', 'btn', S.setDlChange); c.addEventListener('click', async () => show(await savanna.call('downloads:pickDir'))); btns.appendChild(c);
+  };
+  show(await savanna.call('downloads:dir'));
+  r.append(txt, btns);
+  return r;
+}
 async function render() {
   cfg = await savanna.call('settings:get');
   const g = $('general');
   g.textContent = '';
   g.appendChild(select('search', S.setSearch, Object.entries(cfg.search)));
   g.appendChild(select('darkMode', S.setDark, [['system', S.setDarkSystem], ['always', S.setDarkAlways], ['off', S.setDarkOff]], S.setDarkHint));
+  g.appendChild(await downloadDirRow());
+  g.appendChild(toggle('downloadAsk', S.setDlAsk));
   g.appendChild(toggle('restoreSession', S.setRestore));
   g.appendChild(toggle('bookmarksBar', S.setBar));
   g.appendChild(toggle('updateCheck', S.setUpdateAuto, S.setUpdateAutoHint));

@@ -25,7 +25,7 @@ function overlay(on) {
   $('backdrop').hidden = overlayOpen === 0;
   ui.send('overlay', overlayOpen > 0);
 }
-$('backdrop').addEventListener('mousedown', () => { closeMenus(true); closeSuggest(); closeShield(); if (pwShown) ui.send('pwPrompt', 'dismiss'); if (focusedAddress) $('address').blur(); });
+$('backdrop').addEventListener('mousedown', () => { closeMenus(true); closeSuggest(); closeShield(); closeDl(); if (pwShown) ui.send('pwPrompt', 'dismiss'); if (focusedAddress) $('address').blur(); });
 $('backdrop').addEventListener('contextmenu', (e) => e.preventDefault());
 
 // ---------- tabs ----------
@@ -133,7 +133,7 @@ $('fwd').addEventListener('click', () => ui.send('forward'));
 $('reload').addEventListener('click', (e) => (state.loading ? ui.send('stop') : ui.send('reload', e.shiftKey)));
 $('star').addEventListener('click', () => ui.send('bookmark'));
 $('menu').addEventListener('click', () => { const r = $('menu').getBoundingClientRect(); ui.send('menu', r.right, r.bottom + 4); });
-$('dl').addEventListener('click', () => { const r = $('dl').getBoundingClientRect(); ui.send('downloadsMenu', r.right, r.bottom + 4); });
+$('dl').addEventListener('click', () => { if (dlMode === 'full') closeDl(); else openDl('full'); });
 
 function prettyUrl(u) {
   try {
@@ -388,6 +388,7 @@ function renderBar() {
       b.addEventListener('click', (e) => ui.send('open', n.url, e.ctrlKey ? 'background' : 'here'));
       b.addEventListener('auxclick', (e) => { if (e.button === 1) ui.send('open', n.url, 'background'); });
     }
+    b.addEventListener('contextmenu', (e) => { e.preventDefault(); ui.send('bmContext', n.id, e.clientX, e.clientY); });
     bar.appendChild(b);
   }
 }
@@ -407,6 +408,8 @@ $('findclose').addEventListener('click', closeFind);
 
 // ---------- downloads ----------
 function renderDownloads(d) {
+  dlState = d;
+  if (dlMode) renderDlPop();
   const b = $('dl');
   b.hidden = !d.any;
   b.classList.toggle('active', d.active > 0);
@@ -415,6 +418,79 @@ function renderDownloads(d) {
     ? `conic-gradient(var(--accent) ${Math.round(d.progress * 360)}deg, transparent 0)` : 'none';
   ring.style.mask = 'radial-gradient(circle, transparent 11px, #000 11.5px)';
 }
+
+// ---------- downloads popover (Safari-like) ----------
+// 'full': opened from the button, with the backdrop like other popovers. 'peek': shown by itself after a download
+// finishes; it covers only the top of the window, closes after a few seconds and leaves the page usable.
+let dlState = { list: [] }, dlMode = null, dlPeekId = null, dlTimer = null;
+const fmtSize = (b) => (b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? (b / 1e6).toFixed(1) + ' MB' : b >= 1e3 ? Math.round(b / 1e3) + ' kB' : b + ' B');
+function renderDlPop() {
+  const box = $('dlpop');
+  box.textContent = '';
+  const hd = el('div', 'hd');
+  hd.appendChild(el('h3', '', S.downloads));
+  if (dlState.list.some((d) => d.state !== 'progressing')) {
+    const c = el('span', 'link', S.dlClear); c.addEventListener('click', () => ui.send('dl', 'clear')); hd.appendChild(c);
+  }
+  box.appendChild(hd);
+  const list = el('div', 'list');
+  if (!dlState.list.length) list.appendChild(el('div', 'none', S.dlNone));
+  for (const d of dlState.list) {
+    const r = el('div', 'dli' + (d.id === dlPeekId ? ' peek' : ''));
+    r.dataset.id = d.id;
+    r.appendChild(icon('down'));
+    const tx = el('div', 'dlt');
+    tx.appendChild(el('div', 'dln', d.name));
+    tx.title = d.name;
+    const acts = el('div', 'dlb');
+    const btn = (label, action, cls = '') => { const b = el('button', cls, label); b.dataset.act = action; b.addEventListener('click', () => { ui.send('dl', action, d.id); if (action !== 'cancel') closeDl(); }); acts.appendChild(b); };
+    if (d.state === 'progressing') {
+      tx.appendChild(el('div', 'dls', d.total ? `${fmtSize(d.received)} / ${fmtSize(d.total)}` : fmtSize(d.received)));
+      const bar = el('div', 'bar' + (d.total ? '' : ' pulse')); const fill = el('i'); if (d.total) fill.style.width = Math.round(100 * d.received / d.total) + '%'; bar.appendChild(fill); tx.appendChild(bar);
+      btn(S.dlCancel, 'cancel');
+    } else if (d.state === 'completed') {
+      tx.appendChild(el('div', 'dls', fmtSize(d.total || d.received)));
+      btn(S.dlOpen, 'open', 'pri'); btn(S.dlShow, 'show');
+    } else {
+      tx.appendChild(el('div', 'dls bad', S.dlFailedShort));
+    }
+    r.insertBefore(tx, null); r.appendChild(acts);
+    list.appendChild(r);
+  }
+  box.appendChild(list);
+  const ft = el('div', 'ft');
+  const f = el('span', 'link', S.openDownloads); f.addEventListener('click', () => { ui.send('dl', 'folder'); closeDl(); });
+  ft.appendChild(f);
+  box.appendChild(ft);
+  const b = $('dl').getBoundingClientRect();
+  Object.assign(box.style, { left: Math.max(8, Math.min(window.innerWidth - 368, b.right - 360 + 8)) + 'px', top: b.bottom + 8 + 'px' });
+}
+function openDl(mode, peekId = null) {
+  if (dlMode === 'full' && mode === 'peek') { dlPeekId = peekId; renderDlPop(); return; }   // already open: just mark it
+  clearTimeout(dlTimer);
+  closeMenus(false); closeShield();
+  if (dlMode === 'peek') ui.send('peek', 0);
+  dlPeekId = peekId;
+  const box = $('dlpop');
+  renderDlPop();
+  box.hidden = false;
+  if (mode === 'full') { if (dlMode !== 'full') overlay(true); }
+  else {
+    ui.send('peek', Math.ceil(box.getBoundingClientRect().bottom - bars.offsetHeight) + 32);   // room for the shadow
+    dlTimer = setTimeout(() => { if (!box.matches(':hover')) closeDl(); }, 6000);
+  }
+  dlMode = mode;
+}
+function closeDl() {
+  if (!dlMode) return;
+  clearTimeout(dlTimer);
+  $('dlpop').hidden = true;
+  if (dlMode === 'full') overlay(false); else ui.send('peek', 0);
+  dlMode = null; dlPeekId = null;
+}
+$('dlpop').addEventListener('mouseleave', () => { if (dlMode === 'peek') { clearTimeout(dlTimer); dlTimer = setTimeout(closeDl, 2500); } });
+$('dlpop').addEventListener('mouseenter', () => clearTimeout(dlTimer));
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && dlMode) closeDl(); });
 
 // ---------- Aurora menus (items come from main.js showMenu) ----------
 let menuStack = [];   // open menu elements, [0] = root
@@ -486,12 +562,13 @@ function buildMenu(items, depth) {
     });
     if (it.submenu && it.enabled) row.addEventListener('mouseup', (e) => { if (e.button === 0) { m.querySelectorAll('.mi.open').forEach((x) => x.classList.remove('open')); row._open(); } });
     if (!it.submenu && it.enabled) row.addEventListener('mouseup', (e) => { if (e.button === 0 && (e.isTrusted === false || Date.now() - menuOpenedAt > 300)) { closeMenus(false); ui.send('menuPick', it.id); } });
+    if (it.bm) row.addEventListener('contextmenu', (e) => { e.preventDefault(); const { clientX: x, clientY: y } = e; closeMenus(false); ui.send('bmContext', it.bm, x, y); });
     m.appendChild(row);
   }
   return m;
 }
 async function showMenu({ items, x, y, align }) {
-  closeMenus(false); closeSuggest(); closeShield();
+  closeMenus(false); closeSuggest(); closeShield(); closeDl();
   menuOpen = true;
   overlay(true);
   // wait until the overlay layer has grown to the window size (bounds change arrives asynchronously)
@@ -607,6 +684,7 @@ ui.on('found', (r) => {
   findIn.classList.toggle('none', !!findIn.value && !r.total);
 });
 ui.on('downloads', renderDownloads);
+ui.on('dlPeek', (id) => openDl('peek', id));
 ui.on('maximized', (m) => { document.querySelector('[data-win="max"] use').setAttribute('href', m ? '#i-restore' : '#i-max'); });
 ui.on('fullscreen', (f) => document.body.classList.toggle('fullscreen', f));
 ui.on('hover', () => {});

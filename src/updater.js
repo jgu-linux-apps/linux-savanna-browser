@@ -16,7 +16,11 @@ const { app } = require('electron');
 const PKG = 'linux-savanna-browser';
 const GH_API = `https://api.github.com/repos/jgu-linux-apps/${PKG}/releases/latest`;
 const GH_DOWNLOAD = `https://github.com/jgu-linux-apps/${PKG}/releases/download/`;
-const FILE_RE = new RegExp(`^${PKG}_(\\d+\\.\\d+\\.\\d+)_amd64\\.deb$`);
+// versions: 1.2.3 or a pre-release such as 0.6.0-beta (the .deb itself says 0.6.0~beta, so Debian sorts it before 0.6.0)
+const VER = '\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.]+)?';
+const VER_RE = new RegExp(`^${VER}$`);
+const FILE_RE = new RegExp(`^${PKG}_(${VER})_amd64\\.deb$`);
+const debVersion = (v) => String(v).replace('-', '~');
 
 function localDir() {
   if (process.env.SAVANNA_UPDATE_DIR) return process.env.SAVANNA_UPDATE_DIR;
@@ -26,10 +30,15 @@ function localDir() {
 }
 const cacheDir = () => path.join(app.getPath('cache'), PKG, 'updates');
 
+// semver order: numbers first; a pre-release (0.6.0-beta) comes before its release (0.6.0)
 function cmp(a, b) {
-  const pa = String(a).split('.').map(Number), pb = String(b).split('.').map(Number);
-  for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
-  return 0;
+  const [na, pa = ''] = String(a).split('-'), [nb, pb = ''] = String(b).split('-');
+  const xa = na.split('.').map(Number), xb = nb.split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((xa[i] || 0) !== (xb[i] || 0)) return (xa[i] || 0) - (xb[i] || 0);
+  if (pa === pb) return 0;
+  if (!pa) return 1;
+  if (!pb) return -1;
+  return pa < pb ? -1 : 1;
 }
 
 function debFields(file) {
@@ -47,7 +56,7 @@ async function verify(file, version) {
   const f = await debFields(file);
   if (!f) return 'not a valid .deb package';
   if (f.Package !== PKG) return `package is ${f.Package}, expected ${PKG}`;
-  if (f.Version !== version) return `version ${f.Version} does not match ${version}`;
+  if (f.Version !== debVersion(version)) return `version ${f.Version} does not match ${version}`;
   if (f.Architecture !== 'amd64') return `architecture ${f.Architecture}`;
   if (!/JGu/.test(f.Maintainer || '')) return 'unexpected maintainer';
   return null;
@@ -75,7 +84,7 @@ async function checkGithub(current) {
     if (!res.ok) throw new Error(`GitHub HTTP ${res.status}`);
     const rel = await res.json();
     const version = String(rel.tag_name || '').replace(/^v/, '');
-    if (!/^\d+\.\d+\.\d+$/.test(version) || cmp(version, current) <= 0) return null;
+    if (!VER_RE.test(version) || cmp(version, current) <= 0) return null;
     const asset = (rel.assets || []).find((a) => a.name === `${PKG}_${version}_amd64.deb`);
     if (!asset || !String(asset.browser_download_url).startsWith(GH_DOWNLOAD)) return null;
     return { version, source: 'github', url: asset.browser_download_url, size: asset.size,
@@ -131,4 +140,4 @@ async function install(rel, onProgress) {
   });
 }
 
-module.exports = { check, install, cmp, localDir };
+module.exports = { check, install, cmp, debVersion, localDir };

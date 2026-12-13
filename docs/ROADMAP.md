@@ -1,8 +1,7 @@
 # Savanna: plan kolejnych wersji
 
-Stan: 2026-12-06 (wersja 0.5.21). Przeglądarka jest tylko do Twojego użytku, dopóki nie będzie dopracowana.
-Kopiujemy układ, zachowanie i funkcje Safari. Nazwa, ikona i grafiki zostają nasze (bez logo i znaków Apple).
-Obecny wygląd Ci odpowiada, więc zmiany wyglądu idą dalej w kolejce.
+Stan: 2026-12-13 (wersja 0.6.0-beta, pierwsze publiczne wydanie).
+Wzorem jest układ, zachowanie i funkcje Safari. Nazwa, ikona i grafiki są własne (bez logo i znaków Apple).
 
 ## Zrobione
 - **0.1.0–0.1.1**: silnik Chromium z Widevine, tarcza (Ghostery), tryb tylko HTTPS, GPC, blokada ciasteczek stron
@@ -34,7 +33,7 @@ Obecny wygląd Ci odpowiada, więc zmiany wyglądu idą dalej w kolejce.
 - Zaszyfrowany profil (zakładki, hasła, historia, ustawienia) z własnym hasłem profilu: kopia lokalna + iCloud Drive → Savanna,
   automatycznie raz na dobę; przywracanie z iCloud albo z pliku (pusta Savanna = odtworzenie 1:1, inaczej scalenie).
 
-## 0.4.1–0.5.21 (zrobione)
+## 0.4.1–0.6.0-beta (zrobione)
 - Podmenu z opóźnieniem i obok menu; krótsze „Zakładki”.
 - Logowanie dwuetapowe (Google, Apple, Microsoft): podpowiedź przy samym e-mailu, hasło wpisuje się na następnym ekranie.
 - **Logowanie do Google działa** (oryginalny identyfikator Electrona na stronach Google/YouTube).
@@ -59,8 +58,10 @@ Obecny wygląd Ci odpowiada, więc zmiany wyglądu idą dalej w kolejce.
 - 0.5.18: linki z innych aplikacji (WhazzApp, Google Chat, Viber…) otwierają się w Savannie (launcher usuwa odziedziczone `CHROME_DESKTOP`).
 - 0.5.19–0.5.20: gdy GNOME nie pozwala oknu wyjść na wierzch, powiadomienie „Otwarto w Savannie” pokazuje okno po kliknięciu.
 - 0.5.21: postęp pobierania na ikonie w docku (pasek z sumy bajtów + liczba pobrań), przez sygnał Unity LauncherEntry na stałym połączeniu D-Bus.
+- 0.5.22: dymek Pobrane jak w Safari (Otwórz / Pokaż w folderze przy każdym pliku, pokazuje się sam po pobraniu), menu prawego przycisku na ikonie w docku z ostatnimi plikami, wybór folderu pobierania i „Pytaj, gdzie zapisać”, usuwanie/edycja zakładek prawym przyciskiem.
+- 0.6.0-beta: pierwsze publiczne wydanie (repozytorium publiczne); aktualizacje w przeglądarce rozumieją wersje „-beta” (paczka .deb ma wersję `0.6.0~beta`, więc Debian ustawi ją przed `0.6.0`).
 
-## 0.6 – codzienna wygoda (następne, proponowane)
+## 0.6.x – codzienna wygoda (następne, proponowane)
 1. Lista pobranych (`savanna://downloads`). (Historia: zrobiona w 0.5.7.)
 2. Okienko przy ☆: nazwa i folder zakładki; pasek stanu z adresem linku pod kursorem.
 3. Ikona głośnika na karcie + wyciszanie jednym kliknięciem (jest), plus „Wycisz wszystkie inne karty”.
@@ -87,8 +88,8 @@ Obecny wygląd Ci odpowiada, więc zmiany wyglądu idą dalej w kolejce.
 - „Dodaj do Docka”: strona jako osobna aplikacja z własną ikoną.
 - Automatyczny import zakładek i haseł z wybranego folderu (np. eksportów z Maca w iCloud Drive).
 
-## Wydanie (gdy uznasz, że przeglądarka jest gotowa)
-- Repozytorium na GitHubie: jest (prywatne, jgu-linux-apps/linux-savanna-browser, od 0.5.6; wydania ręcznie: tag `vX.Y.Z` + GitHub Release z .deb). Do zrobienia: CI, publiczne repo.
+## Wydanie
+- Repozytorium na GitHubie: publiczne od 0.6.0-beta (jgu-linux-apps/linux-savanna-browser; wydania ręcznie: tag `vX.Y.Z` + GitHub Release z .deb, tylko najnowsze wydanie). Do zrobienia: CI.
 - Podpisane repozytorium APT (`~/Projekty/jgu-apt`). Aktualizacje w przeglądarce przełączą się na nie.
 - Śledzenie wydań castLabs Electron, żeby szybko dostawać poprawki bezpieczeństwa Chromium.
 
