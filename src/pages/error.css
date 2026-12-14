@@ -5,3 +5,7 @@ body { display: grid; place-items: center; min-height: 100vh; padding: 24px; }
 .big.warn { stroke: #f59e0b; fill: rgba(245, 158, 11, .12); }
 .acts { display: flex; gap: 10px; justify-content: center; margin-top: 22px; flex-wrap: wrap; }
 #text { word-break: break-word; }
+.big.danger { stroke: var(--danger); fill: rgba(200, 30, 80, .12); }
+body.phish .box { box-shadow: 0 0 0 2px rgba(200, 30, 80, .45), var(--shadow); }
+.host { font-size: 18px; font-weight: 600; color: var(--danger); word-break: break-all; margin: 0 0 8px; }
+#go { color: var(--fg3); }

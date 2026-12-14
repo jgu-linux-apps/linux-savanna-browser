@@ -2,7 +2,7 @@
 
 A Safari-style, privacy-first web browser for Ubuntu GNOME, part of the JGu Linux Apps series.
 
-> **Beta.** 0.6.0-beta is the first public release. It is used daily, but expect rough edges.
+> **Beta.** 0.6.4-beta is the current release (0.6.0-beta was the first public one). It is used daily, but expect rough edges.
 > Bug reports are welcome in [Issues](https://github.com/jgu-linux-apps/linux-savanna-browser/issues).
 
 ## Features
@@ -11,6 +11,10 @@ A Safari-style, privacy-first web browser for Ubuntu GNOME, part of the JGu Linu
 - Safari-like single toolbar: tabs beside a compact address field, window buttons on the right, bookmarks bar.
 - Aurora light and dark theme with its own title bar; the dock icon follows the theme.
 - Tab groups with their own names, History (`Ctrl+H`), inline address completion (type `you`, press Enter).
+- Link status bar: the address of the link under the pointer at the bottom of the window.
+- Zoom badge in the address field (for example `125%`) whenever a page is not at 100%; click it to reset.
+- **Hide items on a page** (like Safari's Distraction Control): ⋯ → Hide items on this page…, remembered per site.
+- Mute other tabs from the tab menu. **Send to iPhone**: a QR code of the page for the iPhone camera.
 
 **Engine and media**
 - Chromium engine (Electron, castLabs build) with **Widevine DRM**, so Netflix, Spotify, Apple Music and other
@@ -21,6 +25,8 @@ A Safari-style, privacy-first web browser for Ubuntu GNOME, part of the JGu Linu
 **Privacy**
 - **Shield**: ad and tracker blocking (Ghostery engine, EasyList/EasyPrivacy based lists, updated weekly), a per-site
   switch and a counter. Bot protection, anti-fraud checks and payment gateways are never blocked, so checkouts work.
+  Optional Polish filter list and cookie-banner hiding (both on by default).
+- **Phishing warnings** from open lists (CERT Polska, phishing-filter), refreshed every 12 hours on your computer.
 - **HTTPS-only mode** with a warning page before an insecure connection.
 - Blocks **third-party cookies**, removes **tracking parameters** (`utm_*`, `fbclid`, `gclid`…), sends
   **Global Privacy Control**, optional **secure DNS** (Cloudflare or Quad9).
@@ -31,6 +37,9 @@ A Safari-style, privacy-first web browser for Ubuntu GNOME, part of the JGu Linu
 **Passwords, cards and bookmarks**
 - **Passwords** stored in the GNOME keyring (one item per login, visible in Seahorse), autofill, "Save password?"
   after signing in, import from Brave, Chrome, Chromium, Edge, Vivaldi and CSV (Firefox, Apple Passwords, Bitwarden…).
+- **Strong password** suggestion on sign-up forms (Safari format), **security recommendations** (weak and reused
+  passwords, an on-demand leak check that sends only a 5-character SHA-1 prefix) and **verification codes** (TOTP)
+  kept with the login and offered in code fields.
 - **Payment cards**: the number is kept in the keyring, the CVV is never stored, filling asks for the system password.
 - **Bookmarks**: manager, favorites on the start page, right-click to open, edit or delete, HTML export, and import
   from Safari (Mac or iPhone), Chrome, Brave, Chromium, Edge, Vivaldi and Firefox.
@@ -42,7 +51,7 @@ A Safari-style, privacy-first web browser for Ubuntu GNOME, part of the JGu Linu
 - **Encrypted profile backup** (bookmarks, passwords, history, settings) with its own password, locally and in iCloud Drive.
 
 **Downloads**
-- Safari-like **Downloads popover**: Open and Show in folder for every file. It appears by itself when a download
+- **Downloads page** (`Ctrl+J`) with every download, kept across restarts, and a Safari-like **Downloads popover**: Open and Show in folder for every file. It appears by itself when a download
   finishes and does not block the page.
 - **Dock icon**: download progress bar and a count badge, and a right-click menu with the latest downloads.
 - Choose the download folder or ask where to save each file (Settings → General).
@@ -60,7 +69,7 @@ Requires Ubuntu with GNOME on amd64 (developed on Ubuntu 26.10).
 Download the `.deb` from [Releases](https://github.com/jgu-linux-apps/linux-savanna-browser/releases/latest), then:
 
 ```bash
-sudo apt install ./linux-savanna-browser_0.6.0-beta_amd64.deb
+sudo apt install ./linux-savanna-browser_0.6.4-beta_amd64.deb
 ```
 
 To make it the default browser, pick Linux Savanna Browser for Web in GNOME Settings → Apps → Default Apps.
@@ -74,8 +83,8 @@ To make it the default browser, pick Linux Savanna Browser for Web in GNOME Sett
 | Ctrl+L, F6, Alt+D | Address bar |
 | Ctrl+Tab, Ctrl+PgDn / Ctrl+Shift+Tab, Ctrl+PgUp, Ctrl+1…9 | Switch tabs |
 | Alt+← / Alt+→, Ctrl+R, F5 | Back / forward, reload |
-| Ctrl+D, Ctrl+Shift+B, Ctrl+Shift+O | Bookmark page, bookmarks bar, bookmark manager |
-| Ctrl+H, Ctrl+J | History, Downloads folder |
+| Ctrl+D, Ctrl+Shift+B, Ctrl+Shift+O | Bookmark page (rename, choose folder), bookmarks bar, bookmark manager |
+| Ctrl+H, Ctrl+J | History, Downloads |
 | Ctrl+F, Ctrl+P | Find, print |
 | Ctrl+= / Ctrl+- / Ctrl+0 | Zoom |
 | F11, F12, Ctrl+, , Ctrl+Q | Full screen, developer tools, settings, quit |

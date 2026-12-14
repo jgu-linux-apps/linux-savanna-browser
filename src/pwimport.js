@@ -124,6 +124,7 @@ const COLS = {
   username: ['username', 'login_username', 'user', 'login', 'email', 'nazwa użytkownika', 'użytkownik'],
   password: ['password', 'login_password', 'hasło'],
   title: ['name', 'title', 'tytuł', 'nazwa'],
+  otp: ['otpauth', 'totp', 'login_totp', 'otp'],
 };
 
 function readCsv(text) {
@@ -131,13 +132,15 @@ function readCsv(text) {
   if (rows.length < 1) throw new Error('empty file');
   const head = rows[0].map((h) => h.trim().toLowerCase());
   const col = (k) => head.findIndex((h) => COLS[k].includes(h));
-  const iu = col('url'), iun = col('username'), ip = col('password'), it = col('title');
+  const iu = col('url'), iun = col('username'), ip = col('password'), it = col('title'), io = col('otp');
   if (iu < 0 || ip < 0) throw new Error('unknown CSV format (need url and password columns)');
   const items = [];
   for (const r of rows.slice(1)) {
     let url = (r[iu] || '').trim();
     if (url && !/^[a-z]+:\/\//i.test(url)) url = 'https://' + url;   // Apple exports may omit the scheme
-    items.push({ url, username: iun >= 0 ? r[iun] || '' : '', password: r[ip] || '', title: it >= 0 ? r[it] || '' : '' });
+    const item = { url, username: iun >= 0 ? r[iun] || '' : '', password: r[ip] || '', title: it >= 0 ? r[it] || '' : '' };
+    if (io >= 0 && (r[io] || '').trim()) item.otp = r[io].trim();   // Apple Passwords "OTPAuth", Bitwarden "login_totp"
+    items.push(item);
   }
   const kind = head.includes('otpauth') ? 'Apple' : head.includes('httprealm') ? 'Firefox' : head.includes('login_uri') ? 'Bitwarden' : 'CSV';
   return { items, kind };

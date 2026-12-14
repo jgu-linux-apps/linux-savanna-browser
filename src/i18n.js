@@ -76,7 +76,7 @@ const EN = {
   bookmarks: 'Bookmarks', bookmarksBar: 'Bookmarks bar', showBookmarksBar: 'Show bookmarks bar',
   manageBookmarks: 'Manage bookmarks', importBookmarks: 'Import bookmarks', exportBookmarks: 'Export bookmarks to HTML…',
   settings: 'Settings', downloads: 'Downloads', openDownloads: 'Open Downloads folder', history: 'History',
-  zoomIn: 'Zoom in', zoomOut: 'Zoom out', zoomReset: 'Actual size', find: 'Find in page…', print: 'Print…',
+  zoomIn: 'Zoom in', zoomOut: 'Zoom out', zoomReset: 'Actual size', zoomTip: 'Zoom %d% – click for 100%', find: 'Find in page…', print: 'Print…',
   fullscreen: 'Full screen', devtools: 'Developer tools', about: 'About Savanna', quit: 'Quit',
   minimize: 'Minimize', maximize: 'Maximize', close: 'Close',
   privateBadge: 'Private', privateHint: 'Private window: history, cookies and site data are forgotten when the window closes.',
@@ -217,7 +217,7 @@ const PL = {
   bookmarks: 'Zakładki', bookmarksBar: 'Pasek zakładek', showBookmarksBar: 'Pokaż pasek zakładek',
   manageBookmarks: 'Zarządzaj zakładkami', importBookmarks: 'Importuj zakładki', exportBookmarks: 'Eksportuj zakładki do HTML…',
   settings: 'Ustawienia', downloads: 'Pobrane', openDownloads: 'Otwórz folder Pobrane', history: 'Historia',
-  zoomIn: 'Powiększ', zoomOut: 'Pomniejsz', zoomReset: 'Rzeczywisty rozmiar', find: 'Znajdź na stronie…', print: 'Drukuj…',
+  zoomIn: 'Powiększ', zoomOut: 'Pomniejsz', zoomReset: 'Rzeczywisty rozmiar', zoomTip: 'Powiększenie %d% – kliknij, aby wrócić do 100%', find: 'Znajdź na stronie…', print: 'Drukuj…',
   fullscreen: 'Pełny ekran', devtools: 'Narzędzia deweloperskie', about: 'O programie Savanna', quit: 'Zakończ',
   minimize: 'Minimalizuj', maximize: 'Maksymalizuj', close: 'Zamknij',
   privateBadge: 'Prywatne', privateHint: 'Okno prywatne: historia, ciasteczka i dane stron znikają po zamknięciu okna.',
@@ -277,6 +277,59 @@ const PL = {
   upInstall: 'Zainstaluj i uruchom ponownie', upInstalling: 'Instalowanie… system poprosi o hasło.', upDownloading: 'Pobieranie… %s%',
   upCancelled: 'Instalacja anulowana.', upError: 'Aktualizacja nie powiodła się: %s', upLast: 'Ostatnie sprawdzenie: %s', upSourceLocal: 'z folderu wersji testowych', upSourceGithub: 'z GitHuba',
 };
+
+// ---- 0.6.1: downloads page, link status, bookmark popover, hide items, passwords, shield lists, send to iPhone
+Object.assign(EN, {
+  dpSearch: 'Search downloads', dpNone: 'No matching downloads.', dpGone: 'File moved or deleted', dpRetry: 'Download again',
+  dpRemove: 'Remove from list', dpCancelled: 'Cancelled', dlShowAll: 'Show all downloads',
+  muteOthers: 'Mute other tabs',
+  hideItems: 'Hide items on this page…', showHidden: 'Show hidden items (%d)', hideHint: 'Click an item on the page to hide it. Escape or Done ends.', hideCount: 'Hidden: %d',
+  pwStrong: 'Use strong password', otpFill: 'Fill verification code', otpHead: 'Savanna · verification code',
+  pwGen: 'Generate', pwOtp: 'Verification code', pwOtpSet: 'Set up code…', pwOtpRemove: 'Remove code', pwOtpPrompt: 'Paste the setup key or the otpauth:// link the site showed next to its QR code',
+  pwOtpBad: 'This is not a valid setup key.', pwOtpLeft: '%ds',
+  pwAudit: 'Security recommendations', pwAuditNone: 'No weak or reused passwords.', pwAuditSum: 'Weak: %d · Reused: %d · In leaks: %s',
+  pwWeak: 'Weak', pwReused: 'Same password on other sites: %d', pwLeaked: 'In a data leak', pwOnlyIssues: 'Show only these', pwShowAll: 'Show all',
+  pwLeakBtn: 'Check for leaks…', pwLeakQ: 'Check your passwords against known data leaks (Have I Been Pwned)? Only the first 5 characters of each password’s SHA-1 hash are sent; your passwords never leave this computer.',
+  pwLeakDone: 'Checked %d passwords: %d found in leaks.', pwLeakFailed: ' Some checks failed (no connection?).', pwLeakNot: 'not checked',
+  pwWhy_short: 'shorter than 8 characters', pwWhy_common: 'one of the most common passwords', pwWhy_repeat: 'repeated characters', pwWhy_sequence: 'keyboard or alphabet sequence', pwWhy_simple: 'easy to guess', bmName: 'Name', bmFolder: 'Folder', bmDone: 'Done',
+});
+Object.assign(PL, {
+  dpSearch: 'Szukaj w pobranych', dpNone: 'Brak pasujących plików.', dpGone: 'Plik przeniesiony albo usunięty', dpRetry: 'Pobierz ponownie',
+  dpRemove: 'Usuń z listy', dpCancelled: 'Anulowano', dlShowAll: 'Pokaż wszystkie pobrane',
+  muteOthers: 'Wycisz inne karty',
+  hideItems: 'Ukryj elementy na stronie…', showHidden: 'Pokaż ukryte elementy (%d)', hideHint: 'Kliknij element na stronie, aby go ukryć. Escape albo Gotowe kończy.', hideCount: 'Ukryte: %d',
+  pwStrong: 'Użyj silnego hasła', otpFill: 'Wpisz kod weryfikacyjny', otpHead: 'Savanna · kod weryfikacyjny',
+  pwGen: 'Wygeneruj', pwOtp: 'Kod weryfikacyjny', pwOtpSet: 'Ustaw kod…', pwOtpRemove: 'Usuń kod', pwOtpPrompt: 'Wklej klucz konfiguracji albo link otpauth://, który strona pokazała obok kodu QR',
+  pwOtpBad: 'To nie jest poprawny klucz konfiguracji.', pwOtpLeft: '%d s',
+  pwAudit: 'Zalecenia bezpieczeństwa', pwAuditNone: 'Brak słabych i powtórzonych haseł.', pwAuditSum: 'Słabe: %d · Powtórzone: %d · W wyciekach: %s',
+  pwWeak: 'Słabe', pwReused: 'To samo hasło na innych stronach: %d', pwLeaked: 'W wycieku danych', pwOnlyIssues: 'Pokaż tylko te', pwShowAll: 'Pokaż wszystkie',
+  pwLeakBtn: 'Sprawdź wycieki…', pwLeakQ: 'Sprawdzić hasła w bazie znanych wycieków (Have I Been Pwned)? Wysyłane jest tylko 5 pierwszych znaków skrótu SHA-1 każdego hasła; same hasła nie opuszczają komputera.',
+  pwLeakDone: 'Sprawdzono haseł: %d, w wyciekach: %d.', pwLeakFailed: ' Część sprawdzeń się nie udała (brak połączenia?).', pwLeakNot: 'nie sprawdzono',
+  pwWhy_short: 'krótsze niż 8 znaków', pwWhy_common: 'jedno z najpopularniejszych haseł', pwWhy_repeat: 'powtarzające się znaki', pwWhy_sequence: 'ciąg z klawiatury albo alfabetu', pwWhy_simple: 'łatwe do odgadnięcia', bmName: 'Nazwa', bmFolder: 'Folder', bmDone: 'Gotowe',
+});
+
+Object.assign(EN, {
+  bmAdded: 'Bookmark added', bmName: 'Name', bmFolder: 'Folder', bmDone: 'Done',
+  setShieldPl: 'Polish filter list', setShieldPlHint: 'Polish Filters (MajkiIT) on top of EasyList: ads and trackers on Polish sites.',
+  setShieldCookies: 'Hide cookie banners', setShieldCookiesHint: 'EasyList Cookie, uBlock Origin and Polish GDPR lists. If a site stops working, turn the shield off for it.',
+  setPhishing: 'Warn about fraudulent sites (phishing)', setPhishingHint: 'Open lists of fraud domains from CERT Polska and phishing-filter, refreshed every 12 hours on this computer.',
+  setPhishingCount: '(%s domains now)',
+  phTitle: 'Fraudulent site', phText: 'This address is on a list of sites that steal logins, card numbers or money (CERT Polska, phishing-filter). It may pretend to be a bank, a shop, a courier or a government office. Do not type any data here.',
+  phBack: 'Go back to safety', phContinue: 'I understand the risk, open the site', phConfirm: 'Open %s anyway? Never enter passwords, card numbers or BLIK codes there.',
+  sendIphone: 'Send to iPhone…', sendIphoneTitle: 'Send to iPhone', sendIphoneHint: 'Point the iPhone camera at the code: the page opens in Safari.',
+  sendIphoneLong: 'This address is too long for a QR code. Copy it instead.',
+});
+Object.assign(PL, {
+  bmAdded: 'Dodano zakładkę', bmName: 'Nazwa', bmFolder: 'Folder', bmDone: 'Gotowe',
+  setShieldPl: 'Polska lista filtrów', setShieldPlHint: 'Polskie Filtry (MajkiIT) oprócz EasyList: reklamy i śledzenie na polskich stronach.',
+  setShieldCookies: 'Ukrywaj banery ciasteczek', setShieldCookiesHint: 'Listy EasyList Cookie, uBlock Origin i polskie filtry RODO. Gdy strona przestanie działać, wyłącz dla niej tarczę.',
+  setPhishing: 'Ostrzegaj przed stronami wyłudzającymi dane (phishing)', setPhishingHint: 'Otwarte listy domen wyłudzających dane od CERT Polska i phishing-filter, odświeżane co 12 godzin na tym komputerze.',
+  setPhishingCount: '(teraz %s domen)',
+  phTitle: 'Uwaga: ta strona może wyłudzać dane', phText: 'Ten adres jest na liście stron wyłudzających loginy, numery kart albo pieniądze (CERT Polska, phishing-filter). Może podszywać się pod bank, sklep, kuriera albo urząd. Nie wpisuj tu żadnych danych.',
+  phBack: 'Wróć w bezpieczne miejsce', phContinue: 'Rozumiem ryzyko, otwórz stronę', phConfirm: 'Otworzyć %s mimo to? Nigdy nie wpisuj tam haseł, numerów kart ani kodów BLIK.',
+  sendIphone: 'Wyślij na iPhone’a…', sendIphoneTitle: 'Wyślij na iPhone’a', sendIphoneHint: 'Skieruj aparat iPhone’a na kod: strona otworzy się w Safari.',
+  sendIphoneLong: 'Ten adres jest za długi na kod QR. Skopiuj go zamiast tego.',
+});
 
 let lang = 'en';
 function setLanguage(pref, locale) {

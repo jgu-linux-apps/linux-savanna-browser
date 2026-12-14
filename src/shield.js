@@ -9,6 +9,7 @@ const { webContents, ipcMain } = require('electron');
 const { settings } = require('./settings');
 const { readJSON, saveSoon, dir } = require('./store');
 const { isSafeService } = require('./shieldSafe');
+const crypto = require('crypto');
 
 let blocker = null;          // ElectronBlocker or null when the engine could not be loaded
 let blockerError = null;
@@ -105,6 +106,11 @@ function countBlocked(wcId, url) {
 function onBeforeRequest(details, callback) {
   const { url, resourceType } = details;
   const isFrame = resourceType === 'mainFrame' || resourceType === 'subFrame';
+
+  if (isFrame && settings.phishing && isPhishing(url)) {
+    if (resourceType === 'mainFrame') phishBlocked.set(url, Date.now());
+    return callback({ cancel: true });
+  }
 
   if (isFrame && url.startsWith('http://') && settings.httpsOnly) {
     const h = hostOf(url);
@@ -220,7 +226,122 @@ function attach(ses) {
   ses.webRequest.onHeadersReceived(onHeadersReceived);
 }
 
+// ---- extra lists: Polish filters, cookie banners (annoyances). The engine is built from the list set you chose and
+// cached per set for a week; changing the set rebuilds it in the background and swaps it in.
+const PREFIX = 'https://raw.githubusercontent.com/ghostery/adblocker/master/packages/adblocker/assets';
+const POLISH = 'https://raw.githubusercontent.com/MajkiIT/polish-ads-filter/master/polish-adblock-filters/adblock.txt';
+const POLISH_COOKIES = 'https://raw.githubusercontent.com/MajkiIT/polish-ads-filter/master/cookies_filters/adblock_cookies.txt';
+function listUrls(mod) {
+  const urls = [...mod.adsAndTrackingLists];
+  if (settings.shieldPolish) urls.push(POLISH);
+  if (settings.shieldCookies) urls.push(`${PREFIX}/easylist/easylist-cookie.txt`, `${PREFIX}/ublock-origin/annoyances-cookies.txt`);
+  if (settings.shieldCookies && settings.shieldPolish) urls.push(POLISH_COOKIES);
+  return urls;
+}
+const listKey = () => [settings.shieldPolish ? 'pl' : '', settings.shieldCookies ? 'cookies' : ''].filter(Boolean).join('-') || 'base';
+
+async function build(mod) {
+  const key = listKey();
+  const cache = path.join(dir(), key === 'base' ? 'shield-engine.bin' : `shield-engine-${key}.bin`);
+  const fresh = (() => { try { return Date.now() - fs.statSync(cache).mtimeMs < 7 * 864e5; } catch { return false; } })();
+  let b;
+  try {
+    if (!fresh) try { fs.unlinkSync(cache); } catch {}
+    b = await mod.ElectronBlocker.fromLists(fetch, listUrls(mod), {}, { path: cache, read: fs.promises.readFile, write: fs.promises.writeFile });
+  } catch (e) {
+    try { b = mod.ElectronBlocker.deserialize(new Uint8Array(fs.readFileSync(cache))); }   // offline: an older cached engine
+    catch { throw e; }
+  }
+  // drop engines of list sets no longer in use
+  try { for (const f of fs.readdirSync(dir())) if (/^shield-engine.*\.bin$/.test(f) && path.join(dir(), f) !== cache) fs.unlinkSync(path.join(dir(), f)); } catch {}
+  b.on('request-blocked', (req) => countBlocked(req.tabId, req.url));
+  b.on('request-redirected', (req) => countBlocked(req.tabId, req.url));
+  b.savannaKey = key;
+  return b;
+}
+function swapIn(b) {
+  const old = blocker;
+  if (old) for (const ses of sessions) { try { old.disableBlockingInSession(ses); } catch {} }
+  blocker = b; blockerError = null;
+  for (const ses of sessions) {
+    try { blocker.enableBlockingInSession(ses); } catch {}
+    gateCosmetics();
+    ses.webRequest.onBeforeRequest(onBeforeRequest);
+    ses.webRequest.onBeforeSendHeaders(onBeforeSendHeaders);
+    ses.webRequest.onHeadersReceived(onHeadersReceived);
+  }
+}
+let rebuilding = null;
+function rebuild() {
+  let mod; try { mod = require('@ghostery/adblocker-electron'); } catch { return Promise.resolve(false); }
+  if (blocker && blocker.savannaKey === listKey()) return Promise.resolve(true);
+  if (rebuilding) return rebuilding.then(() => rebuild());
+  rebuilding = build(mod).then((b) => { swapIn(b); return true; }, (e) => { console.warn('[shield] rebuild failed:', e.message); return false; })
+    .finally(() => { rebuilding = null; for (const fn of listeners) fn(-1, false); });
+  return rebuilding;
+}
+
+// ---- phishing protection: open lists of fraud domains (CERT Polska, phishing-filter), refreshed every 12 hours.
+// A page on the list is stopped before it loads; Savanna shows a warning instead (you may still go on).
+const PHISH_LISTS = [
+  ['cert-pl', 'https://hole.cert.pl/domains/v2/domains.txt'],
+  ['phishing-filter', 'https://malware-filter.gitlab.io/malware-filter/phishing-filter-domains.txt'],
+];
+let phish = new Set();
+const phishExtra = new Set();          // tests only
+const phishBypass = new Set();         // hosts you chose to open anyway (this run only)
+const phishBlocked = new Map();        // url -> time, so main can tell a phishing stop from other failures
+let phishInfo = { count: 0, updated: 0, sources: [] };
+function isPhishing(url) {
+  const h = hostOf(url).toLowerCase().replace(/\.$/, '');
+  if (!h || isLocalHost(h) && !phishExtra.has(h) || isSafeService(url) || isSignInHost(url) || phishBypass.has(h)) return false;
+  if (!phish.size && !phishExtra.size) return false;
+  const s = site(h);
+  for (let x = h; x; x = x.slice(x.indexOf('.') + 1)) {
+    if (phish.has(x) || phishExtra.has(x)) return true;
+    if (x === s || !x.includes('.')) break;
+  }
+  return false;
+}
+async function loadPhishing() {
+  if (!settings.phishing) return;
+  const all = new Set();
+  const sources = [];
+  let newest = 0;
+  for (const [name, url] of PHISH_LISTS) {
+    const file = path.join(dir(), `phishing-${name}.txt`);
+    let text = null, age = Infinity;
+    try { age = Date.now() - fs.statSync(file).mtimeMs; } catch {}
+    if (age > 12 * 3600e3 && !process.env.SAVANNA_TEST_DRIVER) {
+      try {
+        const res = await fetch(url);
+        if (res.ok) { text = await res.text(); if (text.length > 1000) { fs.writeFileSync(file, text); age = 0; } else text = null; }
+      } catch { /* offline: use the copy we have */ }
+    }
+    if (text == null) { try { text = fs.readFileSync(file, 'utf8'); } catch { continue; } }
+    let n = 0;
+    for (let line of text.split('\n')) {
+      line = line.trim().toLowerCase();
+      if (!line || line[0] === '#' || line[0] === '!') continue;
+      line = line.replace(/^(0\.0\.0\.0|127\.0\.0\.1)\s+/, '').replace(/^\|\||\^.*$/g, '');
+      if (/^[a-z0-9.-]+\.[a-z0-9-]+$/.test(line)) { all.add(line); n++; }
+    }
+    sources.push([name, n]);
+    newest = Math.max(newest, Date.now() - age);
+  }
+  phish = all;
+  phishInfo = { count: all.size, updated: newest, sources };
+}
+function schedulePhishing() {
+  loadPhishing().catch(() => {});
+  const t = setInterval(() => loadPhishing().catch(() => {}), 12 * 3600e3);
+  t.unref();
+}
+function phishingStopped(url) { const t = phishBlocked.get(url); if (t) phishBlocked.delete(url); return !!t && Date.now() - t < 60000; }
+function phishingBypass(url) { const h = hostOf(url).toLowerCase(); if (h) phishBypass.add(h); }
+
 async function init() {
+  schedulePhishing();
   let mod;
   try {
     mod = require('@ghostery/adblocker-electron');
@@ -229,32 +350,9 @@ async function init() {
     console.warn('[shield] @ghostery/adblocker-electron not installed - blocking disabled');
     return;
   }
-  const cache = path.join(dir(), 'shield-engine.bin');
-  const fresh = (() => { try { return Date.now() - fs.statSync(cache).mtimeMs < 7 * 864e5; } catch { return false; } })();
-  try {
-    if (!fresh) try { fs.unlinkSync(cache); } catch {}
-    blocker = await mod.ElectronBlocker.fromPrebuiltAdsAndTracking(fetch, {
-      path: cache,
-      read: fs.promises.readFile,
-      write: fs.promises.writeFile,
-    });
-  } catch (e) {
-    // offline: try an older cached engine
-    try {
-      blocker = mod.ElectronBlocker.deserialize(new Uint8Array(fs.readFileSync(cache)));
-    } catch {
-      blockerError = 'lists-unavailable';
-      console.warn('[shield] could not load filter lists:', e.message);
-      return;
-    }
-  }
-  blocker.on('request-blocked', (req) => countBlocked(req.tabId, req.url));
-  blocker.on('request-redirected', (req) => countBlocked(req.tabId, req.url));
-  for (const ses of sessions) {
-    try { blocker.enableBlockingInSession(ses); } catch {}
-    gateCosmetics();
-    ses.webRequest.onBeforeRequest(onBeforeRequest);
-    ses.webRequest.onHeadersReceived(onHeadersReceived);
+  try { swapIn(await build(mod)); } catch (e) {
+    blockerError = 'lists-unavailable';
+    console.warn('[shield] could not load filter lists:', e.message);
   }
 }
 
@@ -305,5 +403,7 @@ function allowHttp(httpUrl) {
 module.exports = {
   setSignInUa, signInUa: () => SIGNIN_UA, isSignInHost,
   init, attach, info, wouldBlock, resetStats, allowedSites, addAllowedSites, setSiteAllowed, wasUpgraded, allowHttp, stripTracking,
-  onStats: (fn) => listeners.add(fn), site, hostOf,
+  onStats: (fn) => listeners.add(fn), site, hostOf, rebuild, listKey: () => (blocker ? blocker.savannaKey : null),
+  isPhishing, phishingStopped, phishingBypass, phishingInfo: () => phishInfo, loadPhishing,
+  phishingTestHost: (h, on) => { if (on) phishExtra.add(h); else phishExtra.delete(h); },
 };

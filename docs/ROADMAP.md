@@ -1,6 +1,6 @@
 # Savanna: plan kolejnych wersji
 
-Stan: 2026-12-13 (wersja 0.6.0-beta, pierwsze publiczne wydanie).
+Stan: 2026-12-14 (wersja 0.6.4-beta w testach; 0.6.0-beta to pierwsze publiczne wydanie).
 Wzorem jest układ, zachowanie i funkcje Safari. Nazwa, ikona i grafiki są własne (bez logo i znaków Apple).
 
 ## Zrobione
@@ -60,20 +60,18 @@ Wzorem jest układ, zachowanie i funkcje Safari. Nazwa, ikona i grafiki są wła
 - 0.5.21: postęp pobierania na ikonie w docku (pasek z sumy bajtów + liczba pobrań), przez sygnał Unity LauncherEntry na stałym połączeniu D-Bus.
 - 0.5.22: dymek Pobrane jak w Safari (Otwórz / Pokaż w folderze przy każdym pliku, pokazuje się sam po pobraniu), menu prawego przycisku na ikonie w docku z ostatnimi plikami, wybór folderu pobierania i „Pytaj, gdzie zapisać”, usuwanie/edycja zakładek prawym przyciskiem.
 - 0.6.0-beta: pierwsze publiczne wydanie (repozytorium publiczne); aktualizacje w przeglądarce rozumieją wersje „-beta” (paczka .deb ma wersję `0.6.0~beta`, więc Debian ustawi ją przed `0.6.0`).
+- 0.6.4-beta: strona Pobrane (`savanna://downloads`, Ctrl+J; lista zostaje po ponownym uruchomieniu), pasek z adresem linku pod kursorem
+  (na dole okna), okienko przy ☆ (nazwa, folder, usuń), „Wycisz inne karty”, ukrywanie elementów strony (⋯ → „Ukryj elementy na stronie…”,
+  zapamiętane dla strony), generator silnych haseł przy rejestracji, zalecenia bezpieczeństwa haseł (słabe, powtórzone, sprawdzanie wycieków
+  na żądanie metodą k-anonimowości), kody jednorazowe 2FA (TOTP) przy koncie i w polach kodu, tarcza: polska lista filtrów, ukrywanie banerów
+  ciasteczek, plakietka powiększenia w pasku adresu, ostrzeżenie przed stronami z list phishingu (CERT Polska, phishing-filter), „Wyślij na iPhone'a” (kod QR adresu strony).
 
 ## 0.6.x – codzienna wygoda (następne, proponowane)
-1. Lista pobranych (`savanna://downloads`). (Historia: zrobiona w 0.5.7.)
-2. Okienko przy ☆: nazwa i folder zakładki; pasek stanu z adresem linku pod kursorem.
-3. Ikona głośnika na karcie + wyciszanie jednym kliknięciem (jest), plus „Wycisz wszystkie inne karty”.
-4. Czytnik (Reader) w stylu Safari; obraz w obrazie dla filmów (przycisk przy filmie).
-5. Ukrywanie elementów na stronie (jak „Distraction Control” w Safari).
-6. Tarcza: polska lista filtrów, banery ciasteczek („annoyances”), ochrona przed phishingiem z otwartych list.
+1. ~~Lista pobranych, okienko przy ☆, pasek stanu linku, „Wycisz inne karty”, ukrywanie elementów, polska lista, banery ciasteczek, phishing~~ (0.6.4).
+2. Czytnik (Reader) w stylu Safari; obraz w obrazie dla filmów (przycisk przy filmie).
 
 ## 0.6.x – dopracowanie haseł
-- **Generator silnych haseł** przy rejestracji (format jak w Safari: `abcd3f-ghijkl-mnop2q`).
-- **Ostrzeżenia**: powtarzane i słabe hasła, hasła z wycieków (sprawdzanie bez wysyłania hasła, metodą k-anonimowości
-  jak „Have I Been Pwned”, tylko za Twoją zgodą).
-- **Kody jednorazowe (2FA/TOTP)** zapisane przy koncie, jak w aplikacji Hasła (pole `OTPAuth` z eksportu Apple).
+- ~~Generator silnych haseł, ostrzeżenia (słabe, powtórzone, wycieki), kody jednorazowe TOTP~~ (0.6.4).
 - Bezpośredni import z Firefoksa (bez pliku CSV), jeśli nie ma hasła głównego.
 
 ## 0.7 – Safari: układ i organizacja
@@ -83,7 +81,7 @@ Wzorem jest układ, zachowanie i funkcje Safari. Nazwa, ikona i grafiki są wła
 - Strona startowa do ustawienia (kolejność sekcji, tło).
 
 ## 0.8 – iPhone i system
-- „Wyślij na iPhone'a”: kod QR z adresem bieżącej strony.
+- ~~„Wyślij na iPhone'a”: kod QR z adresem bieżącej strony~~ (0.6.4).
 - Lista Czytelnicza z zapisem stron offline.
 - „Dodaj do Docka”: strona jako osobna aplikacja z własną ikoną.
 - Automatyczny import zakładek i haseł z wybranego folderu (np. eksportów z Maca w iCloud Drive).

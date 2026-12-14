@@ -761,6 +761,215 @@ z.close()`, zipPath]);
       note('historyOk', hv.rows > 0 && hv.days > 0);
       await shot(w, '27-history');
     }
+    // ================= 0.6.1 features =================
+    {
+    const i18 = require('../i18n');
+    const cw = w.chrome.webContents;
+    const js = (code) => cw.executeJavaScript(code);
+    const pickMenu = async (label) => {
+      await js(`(() => { const r = [...document.querySelectorAll('.mi')].find((x) => x.querySelector('.ml').textContent === ${JSON.stringify(label)});
+        if (r) r.dispatchEvent(new MouseEvent('mouseup', { button: 0 })); return !!r; })()`);
+      await wait(700);
+    };
+    const openMain = async () => { await js("document.getElementById('menu').click()"); await wait(900); };
+    const center = (wc, sel) => wc.executeJavaScript(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), b: Math.round(r.bottom), l: Math.round(r.left) }; })()`);
+    const click = async (wc, x, y) => {
+      wc.sendInputEvent({ type: 'mouseMove', x, y }); await wait(80);
+      wc.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 }); await wait(60);
+      wc.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 }); await wait(300);
+    };
+    pages['/feats'] = `<!doctype html><title>Feats</title><body style="font:15px sans-serif;margin:0;padding:20px">
+      <p><a id="lnk" href="/feats-target/a-long-path?x=1" style="display:inline-block;padding:10px;font-size:20px">Link to hover</a></p>
+      <div id="adbox" style="width:300px;height:120px;background:#fc0;margin:20px 0"><b>Annoying banner</b><span>Buy now</span></div>
+      <form id="signup" action="/register" style="margin-top:20px"><input name="email" placeholder="Email" style="display:block;width:260px">
+        <input type="password" name="new" autocomplete="new-password" style="display:block;width:260px;margin-top:8px">
+        <input type="password" name="confirm" autocomplete="new-password" style="display:block;width:260px;margin-top:8px"></form>
+      <form id="mfa" style="margin-top:120px"><input name="otp" autocomplete="one-time-code" inputmode="numeric" maxlength="6" style="width:160px"></form></body>`;
+    pages['/feats-target/a-long-path'] = '<!doctype html><title>Target</title>ok';
+    trim();
+    // ---- link status bubble: hovering a link shows its address at the bottom left; leaving it hides the bubble
+    statusBubble: {
+      w.addTab(base + '/feats'); const fw = w.active.view.webContents; await loaded(fw); await wait(500);
+      const l = await center(fw, '#lnk');
+      fw.sendInputEvent({ type: 'mouseMove', x: l.x, y: l.y }); await wait(900);
+      const [cwW, cwH] = w.base.getContentSize();
+      const on = { shown: !!w.statusShown, bounds: w.status.getBounds(), text: await w.status.webContents.executeJavaScript("document.getElementById('s').textContent") };
+      fs.writeFileSync(path.join(OUT, '30-status-bubble.png'), (await w.status.webContents.capturePage()).toPNG());
+      await shot(w, '30-status-page');
+      fw.sendInputEvent({ type: 'mouseMove', x: l.x, y: l.y + 200 }); await wait(700);
+      const off = !w.statusShown;
+      note('statusBubble', { on, off, win: [cwW, cwH] });
+      note('statusBubbleOk', on.shown && /feats-target\/a-long-path/.test(on.text) && on.bounds.y + on.bounds.height === cwH && on.bounds.x === 0 && on.bounds.width > 60 && off);
+    }
+    // ---- hide items (Distraction Control): pick the banner, it disappears, stays hidden after a reload
+    hideItems: {
+      const fw = w.active.view.webContents;
+      await openMain(); await pickMenu(i18.t('hideItems')); await wait(500);
+      const bar = await js("({ shown: !document.getElementById('hidebar').hidden, text: document.getElementById('hidetext').textContent })");
+      const a = await center(fw, '#adbox');
+      fw.sendInputEvent({ type: 'mouseMove', x: a.x, y: a.y }); await wait(300);
+      await shot(w, '31-hide-picker');
+      await click(fw, a.x, a.y); await wait(700);
+      const gone = await fw.executeJavaScript("getComputedStyle(document.getElementById('adbox')).display");
+      const count = await js("document.getElementById('hidecount').textContent");
+      fw.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' }); fw.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' }); await wait(500);
+      const barAfter = await js("document.getElementById('hidebar').hidden");
+      fw.reload(); await loaded(fw); await wait(500);
+      const still = await fw.executeJavaScript("getComputedStyle(document.getElementById('adbox')).display");
+      const linkOk = await fw.executeJavaScript("getComputedStyle(document.getElementById('lnk')).display");
+      note('hideItems', { bar, gone, count, barAfter, still, linkOk });
+      note('hideItemsOk', bar.shown && gone === 'none' && /1/.test(count) && barAfter === true && still === 'none' && linkOk !== 'none');
+      // "Show hidden items (1)" brings it back
+      await openMain(); await pickMenu(i18.t('showHidden', 1)); await loaded(fw); await wait(500);
+      note('hideItemsResetOk', (await fw.executeJavaScript("getComputedStyle(document.getElementById('adbox')).display")) !== 'none');
+    }
+    // ---- strong password on a sign-up form, filled into both fields with a real click
+    pwGenerator: {
+      const fw = w.active.view.webContents;
+      await fw.executeJavaScript("document.querySelector('[name=new]').focus()"); await wait(900);
+      const f = await center(fw, '[name=new]');
+      await shot(w, '32-strong-password');
+      await click(fw, f.l + 60, f.b + 3 + 18 + 18); await wait(400);
+      const v = await fw.executeJavaScript("[document.querySelector('[name=new]').value, document.querySelector('[name=confirm]').value]");
+      note('pwGenerator', v);
+      note('pwGeneratorOk', v[0] === v[1] && /^[a-z0-9]{6}-[a-z0-9]{6}-[a-z0-9]{6}$/i.test(v[0]) && /[A-Z]/.test(v[0]) && /\d/.test(v[0]));
+    }
+    // ---- one-time code (TOTP) of a saved login, offered on the code field of the same site
+    totp: {
+      const fw = w.active.view.webContents;
+      const pwtools = require('../pwtools');
+      const id = await api.passwords.add({ origin: base, username: 'otp-user', password: 'Test-otp-pass-123', source: 'manual' });
+      await api.passwords.setOtp(id, 'otpauth://totp/Test:otp-user?secret=JBSWY3DPEHPK3PXP&issuer=Test');
+      await fw.executeJavaScript("document.querySelector('[name=otp]').focus()"); await wait(900);
+      const f = await center(fw, '[name=otp]');
+      await shot(w, '33-otp-field');
+      await click(fw, f.l + 60, f.b + 3 + 18 + 18); await wait(400);
+      const val = await fw.executeJavaScript("document.querySelector('[name=otp]').value");
+      const want = pwtools.totp(pwtools.parseOtp('JBSWY3DPEHPK3PXP')).code;
+      note('totp', { val, want, listed: api.passwords.list().find((x) => x.id === id).otp });
+      note('totpOk', val === want && /^\d{6}$/.test(val));
+      api.totpId = id;
+    }
+    // ---- passwords page: weak / reused warnings, leak check (k-anonymity, local fake range server), code on screen
+    pwAudit: {
+      await api.passwords.add({ origin: 'https://weak.example', username: 'a', password: 'qwerty', source: 'manual' });
+      await api.passwords.add({ origin: 'https://one.example', username: 'b', password: 'Reused-Pass-2026!', source: 'manual' });
+      await api.passwords.add({ origin: 'https://two.example', username: 'b', password: 'Reused-Pass-2026!', source: 'manual' });
+      const crypto2 = require('crypto');
+      const h = crypto2.createHash('sha1').update('qwerty').digest('hex').toUpperCase();
+      pages['/hibp/range/' + h.slice(0, 5)] = `0000000000000000000000000000000000A:0\r\n${h.slice(5)}:12345\r\n`;
+      process.env.SAVANNA_TEST_HIBP = base + '/hibp';
+      w.addTab('savanna://passwords/'); const pw = w.active.view.webContents; await loaded(pw); await wait(900);
+      const leaks = await pw.executeJavaScript("savanna.call('passwords:leakCheck')");
+      await pw.executeJavaScript("document.getElementById('leakcheck').disabled = false"); await pw.reload(); await loaded(pw); await wait(900);
+      const view = await pw.executeJavaScript(`({ card: !document.getElementById('auditcard').hidden, sum: document.getElementById('auditsum').textContent,
+        tags: [...document.querySelectorAll('.tag')].map((x) => x.textContent) })`);
+      await shot(w, '34-passwords-audit');
+      note('pwAudit', { leaks: Object.keys(leaks.ids).length, failed: leaks.failed, view });
+      note('pwAuditOk', view.card && view.tags.length >= 4 && Object.keys(leaks.ids).length >= 1 && !leaks.failed);
+      const code = await pw.executeJavaScript(`savanna.call('passwords:otp', ${JSON.stringify(api.totpId)})`);
+      note('pwPageOtpOk', !!code && /^\d{6}$/.test(code.code) && code.remaining > 0);
+      w.closeTab(w.active);
+    }
+    // ---- ☆ popover: the page is bookmarked at once; rename + move to "Other", then remove from the same popover
+    bmPopover: {
+      const url = base + '/feats';
+      const before = !!api.bookmarks.findByUrl(url);
+      await js("document.getElementById('star').click()"); await wait(800);
+      const pop = await js("({ shown: !document.getElementById('bmpop').hidden, title: document.getElementById('bmptitle').textContent, folders: document.getElementById('bmpfolder').options.length })");
+      const added = !!api.bookmarks.findByUrl(url);
+      await js("document.getElementById('bmpname').value = 'Zakładka testowa'; document.getElementById('bmpfolder').value = 'other'");
+      await shot(w, '35-bookmark-popover');
+      await js("document.getElementById('bmpdone').click()"); await wait(600);
+      const n = api.bookmarks.findByUrl(url);
+      const [, parent] = n ? api.bookmarks.find(n.id) : [null, null];
+      await js("document.getElementById('star').click()"); await wait(800);
+      const edit = await js("document.getElementById('bmptitle').textContent");
+      await js("document.getElementById('bmpremove').click()"); await wait(600);
+      const removed = !api.bookmarks.findByUrl(url);
+      note('bmPopover', { before, pop, added, title: n && n.title, parent: parent && parent.id, edit, removed, overlay: w.overlay });
+      note('bmPopoverOk', !before && pop.shown && pop.title === i18.t('bmAdded') && pop.folders >= 2 && added && n && n.title === 'Zakładka testowa'
+        && parent && parent.id === 'other' && edit === i18.t('editBookmark') && removed && !w.overlay);
+    }
+    // ---- send to iPhone: QR code of the page in a popover
+    qrPopover: {
+      await openMain(); await pickMenu(i18.t('sendIphone')); await wait(500);
+      const q = await js("({ shown: !document.getElementById('qrpop').hidden, src: document.getElementById('qrimg').src.slice(0, 30), w: document.getElementById('qrimg').naturalWidth, url: document.getElementById('qrurl').textContent })");
+      await shot(w, '36-send-to-iphone');
+      await js("document.getElementById('qrdone').click()"); await wait(400);
+      note('qrPopover', Object.assign(q, { overlay: w.overlay }));
+      note('qrPopoverOk', q.shown && q.src.startsWith('data:image/svg+xml') && q.w > 0 && /\/feats$/.test(q.url) && !w.overlay);
+    }
+    // ---- mute other tabs: every other tab that plays sound goes quiet, this one keeps playing
+    muteOthers: {
+      const me = w.active;
+      w.addTab(base + '/light', { background: true }); w.addTab(base + '/dark', { background: true }); await wait(1200);
+      const others = w.tabs.filter((x) => x !== me);
+      for (const x of others) x.audible = true;
+      me.audible = true; w.pushState(); await wait(300);
+      const r = await center(cw, '#pill');
+      await js(`document.getElementById('pill').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: ${r.x}, clientY: ${r.y} }))`); await wait(900);
+      await pickMenu(i18.t('muteOthers'));
+      const st = { me: me.view.webContents.isAudioMuted(), others: others.map((x) => x.view.webContents.isAudioMuted()) };
+      for (const x of w.tabs) { x.audible = false; x.view.webContents.setAudioMuted(false); }
+      note('muteOthers', st);
+      note('muteOthersOk', !st.me && st.others.length >= 2 && st.others.every(Boolean));
+      trim();
+    }
+    // ---- phishing: a page on the list is stopped and a warning shown; "back" leaves it, "open anyway" works
+    phishing: {
+      api.shield.phishingTestHost('localhost', true);
+      const pbase = base.replace('127.0.0.1', 'localhost');
+      const fw = w.active.view.webContents;
+      const prev = fw.getURL();
+      fw.loadURL(pbase + '/feats-target/a-long-path?phish=1').catch(() => {}); await wait(1500); await loaded(fw);
+      const warned = fw.getURL();
+      await shot(w, '37-phishing');
+      await fw.executeJavaScript("savanna.call('back')"); await wait(1200); await loaded(fw);
+      const backTo = fw.getURL();
+      fw.loadURL(pbase + '/feats-target/a-long-path?phish=2').catch(() => {}); await wait(1500); await loaded(fw);
+      await fw.executeJavaScript(`savanna.call('phishingContinue', ${JSON.stringify(pbase + '/feats-target/a-long-path?phish=2')})`); await wait(1200); await loaded(fw);
+      const after = fw.getURL();
+      api.shield.phishingTestHost('localhost', false);
+      note('phishing', { prev, warned, backTo, after });
+      note('phishingOk', warned.startsWith('savanna://phishing/') && backTo === prev && /phish=2/.test(after));
+    }
+    // ---- shield: Polish list + cookie banners are in the engine by default
+    note('shieldLists', { key: api.shield.listKey(), phishing: api.shield.phishingInfo() });
+    note('shieldListsOk', api.shield.listKey() === 'pl-cookies');
+    // ---- downloads page: every download listed with its actions; the list survives in downloads.json
+    downloadsPage: {
+      await js("document.getElementById('dl').click()"); await wait(500);
+      await js("document.querySelector('#dlpop [data-act=page]').click()"); await wait(400);
+      const dp = w.active.view.webContents; await loaded(dp); await wait(800);
+      const v = await dp.executeJavaScript(`({ url: location.href, rows: [...document.querySelectorAll('.dr')].map((r) => [r.querySelector('.tt').textContent,
+        [...r.querySelectorAll('[data-act]')].map((b) => b.dataset.act).join(',')]) })`);
+      await shot(w, '38-downloads-page');
+      await wait(2200);
+      const saved = (() => { try { return JSON.parse(fs.readFileSync(path.join(process.env.SAVANNA_PROFILE, 'downloads.json'), 'utf8')); } catch { return null; } })();
+      note('downloadsPage', { url: v.url, rows: v.rows.slice(0, 5), saved: saved && saved.length });
+      note('downloadsPageOk', v.url.startsWith('savanna://downloads') && v.rows.some(([n, a]) => /slow-sized/.test(n) && /open/.test(a) && /show/.test(a)) && saved && saved.length >= 2);
+    }
+    // ---- zoom badge: Ctrl+= twice shows "125%" in the address pill; a click goes back to 100% and the badge hides
+    zoomBadge: {
+      w.addTab(base + '/feats'); const fw = w.active.view.webContents; await loaded(fw); await wait(400);
+      const zb = () => js("({ hidden: document.getElementById('zoomind').hidden, text: document.getElementById('zoomind').textContent })");
+      const at100 = await zb();
+      await js("ui.send('zoom', 1)"); await wait(250); await js("ui.send('zoom', 1)"); await wait(500);
+      const at125 = await zb(); const factor = fw.getZoomFactor();
+      await shot(w, '40-zoom-badge');
+      await js("document.getElementById('zoomind').click()"); await wait(400);
+      const flash = await zb(); await wait(1800);
+      const after = await zb();
+      note('zoomBadge', { at100, at125, factor, flash, after, reset: fw.getZoomFactor() });
+      note('zoomBadgeOk', at100.hidden && !at125.hidden && at125.text === '125%' && Math.abs(factor - 1.25) < 0.01
+        && !flash.hidden && flash.text === '100%' && after.hidden && fw.getZoomFactor() === 1);
+    }
+    // ---- settings: the new shield switches
+    w.addTab('savanna://settings/'); await loaded(w.active.view.webContents); await wait(900);
+    await w.active.view.webContents.executeJavaScript("document.getElementById('privacy').scrollIntoView()");
+    await shot(w, '39-settings-shield');
+    }
     note('ok', true);
   } catch (e) {
     note('error', String(e && e.stack || e));

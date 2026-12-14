@@ -143,6 +143,7 @@ function prettyUrl(u) {
   } catch { return null; }
 }
 
+const zoomSeen = { tab: null, z: 100, timer: 0 };
 function renderToolbar() {
   $('back').disabled = !state.canBack;
   $('fwd').disabled = !state.canForward;
@@ -163,6 +164,19 @@ function renderToolbar() {
   sec.querySelector('use').setAttribute('href', state.insecure ? '#i-warn' : '#i-lock');
   sec.style.display = state.secure || state.insecure ? '' : 'none';
   sec.setAttribute('aria-label', state.insecure ? S.insecure : S.secure);
+  // zoom: a "125%" badge while the page is not at 100%; every change flashes it, and going back to 100% shows "100%" briefly
+  const z = state.zoom || 100, zi = $('zoomind');
+  if (zoomSeen.tab === state.active && zoomSeen.z !== z) {
+    zi.classList.remove('flash'); void zi.offsetWidth; zi.classList.add('flash');
+    clearTimeout(zoomSeen.timer);
+    zoomSeen.timer = setTimeout(() => { zi.classList.remove('flash'); if ((state.zoom || 100) === 100) { zi.hidden = true; pill.classList.remove('zoomed'); } }, 1600);
+  } else if (zoomSeen.tab !== state.active) { clearTimeout(zoomSeen.timer); zi.classList.remove('flash'); }
+  zoomSeen.tab = state.active; zoomSeen.z = z;
+  zi.textContent = z + '%';
+  zi.title = S.zoomTip.replace('%d', z);
+  const showZoom = z !== 100 || zi.classList.contains('flash');
+  zi.hidden = !showZoom;
+  pill.classList.toggle('zoomed', showZoom);
   $('star').classList.toggle('on', !!state.bookmarked);
   $('star').title = state.bookmarked ? S.removeBookmark : S.addBookmark;
   const sb = $('shieldbtn');
@@ -459,8 +473,9 @@ function renderDlPop() {
   }
   box.appendChild(list);
   const ft = el('div', 'ft');
+  const all = el('span', 'link', S.dlShowAll); all.dataset.act = 'page'; all.addEventListener('click', () => { ui.send('dl', 'page'); closeDl(); });
   const f = el('span', 'link', S.openDownloads); f.addEventListener('click', () => { ui.send('dl', 'folder'); closeDl(); });
-  ft.appendChild(f);
+  ft.append(all, f);
   box.appendChild(ft);
   const b = $('dl').getBoundingClientRect();
   Object.assign(box.style, { left: Math.max(8, Math.min(window.innerWidth - 368, b.right - 360 + 8)) + 'px', top: b.bottom + 8 + 'px' });
@@ -645,6 +660,65 @@ $('namecancel').addEventListener('click', () => closeName(false));
 $('nameinput').addEventListener('keydown', (e) => { if (e.key === 'Enter') closeName(true); else if (e.key === 'Escape') closeName(false); });
 $('backdrop').addEventListener('mousedown', () => closeName(false));
 
+// ---------- bookmark popover (☆, Ctrl+D) ----------
+let bmReq = null;
+function openBmPop(d) {
+  closeMenus(false); closeSuggest(); closeShield(); closeDl();
+  bmReq = d;
+  $('bmptitle').textContent = d.added ? S.bmAdded : S.editBookmark;
+  $('bmpurl').textContent = d.url.replace(/^https?:\/\/(www\.)?/, '');
+  $('bmpnamel').textContent = S.bmName; $('bmpfolderl').textContent = S.bmFolder;
+  $('bmpremove').textContent = S.removeBookmark; $('bmpdone').textContent = S.bmDone;
+  $('bmpname').value = d.title || '';
+  const sel = $('bmpfolder'); sel.textContent = '';
+  for (const f of d.folders) { const o = el('option', '', '\u2003'.repeat(f.depth) + f.title); o.value = f.id; sel.appendChild(o); }
+  sel.value = d.parentId;
+  const r = $('star').getBoundingClientRect();
+  Object.assign($('bmpop').style, { left: Math.max(8, Math.min(window.innerWidth - 348, r.right - 340 + 12)) + 'px', top: r.bottom + 10 + 'px' });
+  if ($('bmpop').hidden) { $('bmpop').hidden = false; overlay(true); }
+  setTimeout(() => { $('bmpname').focus(); $('bmpname').select(); }, 0);
+}
+function closeBmPop(how) {
+  if ($('bmpop').hidden) return;
+  $('bmpop').hidden = true; overlay(false);
+  const req = bmReq; bmReq = null;
+  if (!req) return;
+  if (how === 'remove') ui.send('bmPopRemove', req.id);
+  else ui.send('bmPopDone', req.id, $('bmpname').value, $('bmpfolder').value);
+}
+$('bmpdone').addEventListener('click', () => closeBmPop('done'));
+$('bmpremove').addEventListener('click', () => closeBmPop('remove'));
+$('bmpop').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.id === 'bmpname') closeBmPop('done'); else if (e.key === 'Escape') closeBmPop('done'); });
+$('backdrop').addEventListener('mousedown', () => closeBmPop('done'));
+ui.on('bmPop', openBmPop);
+// ---------- send to iPhone: QR code of the page ----------
+function openQr(d) {
+  closeMenus(false); closeSuggest(); closeShield(); closeDl();
+  $('qrtitle').textContent = S.sendIphoneTitle;
+  $('qrimg').src = d.img || '';
+  $('qrbox').hidden = !d.img;
+  $('qrurl').textContent = d.url;
+  $('qrhint').textContent = d.img ? S.sendIphoneHint : S.sendIphoneLong;
+  $('qrcopy').textContent = S.copyPageAddress; $('qrdone').textContent = S.bmDone;
+  $('qrcopy').onclick = () => { ui.send('copyText', d.url); $('qrcopy').textContent = '✓ ' + S.copyPageAddress; };
+  const r = $('menu').getBoundingClientRect();
+  Object.assign($('qrpop').style, { left: Math.max(8, Math.min(window.innerWidth - 330, r.right - 320)) + 'px', top: r.bottom + 8 + 'px' });
+  if ($('qrpop').hidden) { $('qrpop').hidden = false; overlay(true); }
+}
+function closeQr() { if (!$('qrpop').hidden) { $('qrpop').hidden = true; overlay(false); ui.send('menuClosed'); } }
+$('qrdone').addEventListener('click', closeQr);
+$('backdrop').addEventListener('mousedown', closeQr);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeQr(); });
+ui.on('qrPop', openQr);
+// ---------- hide items: banner while the picker is on ----------
+$('hidedone').addEventListener('click', () => ui.send('pickStop'));
+ui.on('picker', (p) => {
+  $('hidebar').hidden = !p;
+  if (!p) return;
+  $('hidetext').textContent = S.hideHint; $('hidedone').textContent = S.bmDone;
+  $('hidecount').textContent = p.count ? fmtS(S.hideCount, p.count) : '';
+});
+
 // ---------- messages from main ----------
 ui.on('askName', askName);
 ui.on('pwPrompt', renderPwPrompt);
@@ -658,6 +732,7 @@ ui.on('init', (d) => {
   document.querySelectorAll('[data-tip]').forEach((b) => { b.title = S[b.dataset.tip] || ''; });
   if (d.private) { $('privbadge').hidden = false; $('privbadge').querySelector('span').textContent = S.privateBadge; $('privbadge').title = S.privateHint; }
 });
+$('zoomind').addEventListener('click', () => ui.send('zoom', 0));
 ui.on('state', (s) => { state = s; renderTabs(); renderToolbar(); });
 ui.on('focusAddress', (soft) => {
   if (soft && document.activeElement === addr) { focusedAddress = true; $('pill').classList.add('focus'); return; }
@@ -687,4 +762,3 @@ ui.on('downloads', renderDownloads);
 ui.on('dlPeek', (id) => openDl('peek', id));
 ui.on('maximized', (m) => { document.querySelector('[data-win="max"] use').setAttribute('href', m ? '#i-restore' : '#i-max'); });
 ui.on('fullscreen', (f) => document.body.classList.toggle('fullscreen', f));
-ui.on('hover', () => {});

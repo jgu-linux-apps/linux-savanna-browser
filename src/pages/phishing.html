@@ -1,0 +1,24 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'">
+<title>…</title>
+<link rel="stylesheet" href="pages.css">
+<link rel="stylesheet" href="error.css">
+</head>
+<body class="phish">
+<div class="box card">
+  <svg viewBox="0 0 24 24" class="big danger"><path d="M12 3l7 3v5.5c0 4.4-3 8-7 9.5-4-1.5-7-5.1-7-9.5V6z"/><path d="M12 8.5v4.5M12 16v.5"/></svg>
+  <h1 data-s="phTitle"></h1>
+  <p id="host" class="host"></p>
+  <p id="text" class="muted"></p>
+  <div class="acts">
+    <button id="back" class="btn primary" data-s="phBack"></button>
+  </div>
+  <p class="small"><a id="go" href="#" data-s="phContinue"></a></p>
+</div>
+<script src="common.js"></script>
+<script src="phishing.js"></script>
+</body>
+</html>

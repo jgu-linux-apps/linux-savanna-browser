@@ -64,6 +64,11 @@ async function render() {
   const p = $('privacy');
   p.textContent = '';
   p.appendChild(toggle('shield', S.setShield, S.setShieldHint));
+  const lists = await savanna.call('shield:lists');
+  p.appendChild(toggle('shieldPolish', S.setShieldPl, S.setShieldPlHint));
+  p.appendChild(toggle('shieldCookies', S.setShieldCookies, S.setShieldCookiesHint));
+  p.appendChild(toggle('phishing', S.setPhishing, S.setPhishingHint + (cfg.settings.phishing && lists.phishing.count
+    ? ' ' + fmt(S.setPhishingCount, lists.phishing.count.toLocaleString(S.hiLocale || undefined)) : '')));
   p.appendChild(toggle('savePasswords', S.setPwSave));
   const af = toggle('autofillPasswords', S.setPwAutofill);
   const man = el('a', 'btn', S.setPwManage); man.href = 'savanna://passwords/'; af.insertBefore(man, af.lastChild);

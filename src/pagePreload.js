@@ -132,7 +132,7 @@ if (location.protocol === 'savanna:' && window.top === window) {
     strings: () => call('strings'),
     call,
     on: (channel, fn) => {
-      if (!['bookmarks-changed', 'settings-changed', 'stats-changed', 'update-changed', 'passwords-changed', 'cards-changed', 'history-changed'].includes(channel)) return;
+      if (!['bookmarks-changed', 'settings-changed', 'stats-changed', 'update-changed', 'passwords-changed', 'cards-changed', 'history-changed', 'downloads-changed'].includes(channel)) return;
       ipcRenderer.on('page:' + channel, (_e, ...a) => fn(...a));
     },
   });
@@ -360,7 +360,7 @@ if (/^https?:$/.test(location.protocol) && cfg.pw) {
   const show = async (field, userEl, pwEl) => {
     if (Date.now() < suppressUntil) return;
     if (pwEl && !visiblePw(pwEl)) pwEl = null;                           // hidden helper field (e.g. Google step 1)
-    if (pwEl && /new-password/.test(pwEl.autocomplete || '')) return;   // sign-up / change-password form
+    if (pwEl && (/new-password/.test(pwEl.autocomplete || '') || (field === pwEl && isNewPw(pwEl)))) return;   // sign-up / change-password form
     if (pwEl && pwEl.value && field === pwEl) return;                    // already filled
     const my = ++gen;
     let list = [];
@@ -425,8 +425,125 @@ if (/^https?:$/.test(location.protocol) && cfg.pw) {
     const b = e.target && e.target.closest && e.target.closest('button, input[type=submit], [role=button]');
     if (b) offer(b.form || b.closest('form') || document);
   }, true);
+  // ---- a small list under a field (strong password, one-time codes): same look as the login list
+  let mini = null, miniFor = null;
+  const hideMini = () => { if (mini) { mini.remove(); mini = null; miniFor = null; } };
+  const showMini = (field, head, rows) => {
+    hideMini();
+    const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+    mini = document.createElement('savanna-autofill');
+    const root = mini.attachShadow({ mode: 'closed' });
+    root.innerHTML = `<style>
+      .l{font:13px/1.25 Ubuntu,Cantarell,system-ui,sans-serif;background:${dark ? '#161a2e' : '#fbfaff'};color:${dark ? '#ecebff' : '#1f1a3a'};
+         border-radius:9px;box-shadow:0 8px 24px rgba(40,20,120,.30),0 0 0 1px rgba(124,92,255,.30);padding:4px;box-sizing:border-box}
+      .i{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;cursor:default}
+      .i:hover,.i.sel{background:linear-gradient(90deg,#7c5cff,#22b8e6);color:#fff}
+      .t{flex:1;min-width:0}.s{font:12px/1.3 "Ubuntu Mono",monospace;opacity:.75;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .h{font-size:11px;opacity:.6;padding:3px 8px 2px}</style><div class="l"><div class="h"></div></div>`;
+    root.querySelector('.h').textContent = head;
+    const l = root.querySelector('.l');
+    rows.forEach((it, i) => {
+      const row = document.createElement('div');
+      row.className = 'i' + (i === 0 ? ' sel' : '');
+      row.innerHTML = '<span></span><div class="t"><div class="m"></div><div class="s"></div></div>';
+      row.firstChild.textContent = it.icon;
+      row.querySelector('.m').textContent = it.text;
+      row.querySelector('.s').textContent = it.sub || '';
+      row.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); if (e.isTrusted && e.button === 0) { hideMini(); it.pick(); } });
+      l.appendChild(row);
+    });
+    const r = field.getBoundingClientRect();
+    const w = Math.max(240, Math.min(340, r.width));
+    for (const [k, v] of Object.entries({ position: 'fixed', display: 'block', margin: '0', padding: '0', border: '0', 'z-index': '2147483647',
+      width: w + 'px', left: Math.max(4, Math.min(r.left, innerWidth - w - 4)) + 'px', top: r.bottom + 3 + 'px' })) mini.style.setProperty(k, v, 'important');
+    (field.form || field.parentElement || document.documentElement).appendChild(mini);
+    miniFor = field;
+  };
+  document.addEventListener('mousedown', (e) => { if (mini && e.target !== mini && !mini.contains(e.target)) hideMini(); }, true);
+  window.addEventListener('scroll', hideMini, true);
+  const S = cfg.str || {};
+
+  // ---- strong password on sign-up and change-password forms (Safari's "Use Strong Password")
+  const pwKey = (x) => `${x.name || ''} ${x.id || ''} ${x.getAttribute('aria-label') || ''} ${x.placeholder || ''}`;
+  const isNewPw = (pw) => {
+    const ac = pw.autocomplete || '';
+    if (/new-password/.test(ac)) return true;
+    if (/current-password/.test(ac)) return false;
+    const f = pw.form;
+    const all = [...(f || document).querySelectorAll('input[type=password]')].filter(visible);
+    if (all.length >= 2 && all.length <= 3) return pw !== all[0] || all.length === 2;
+    const ctx = pwKey(pw) + (f ? ` ${f.id || ''} ${f.getAttribute('action') || ''} ${f.className || ''} ${f.getAttribute('name') || ''}` : '');
+    return /new.?pass|confirm|regist|signup|sign.?up|create|repeat|retype|join|rejestr|nowe|powt/i.test(ctx);
+  };
+  const newFields = (pw) => {
+    const all = [...(pw.form || document).querySelectorAll('input[type=password]')].filter((x) => visible(x) && !x.disabled && !x.readOnly);
+    const fresh = all.filter((x) => !/current-password/.test(x.autocomplete || ''));
+    return fresh.length === 3 ? fresh.slice(1) : fresh;   // current + new + repeat
+  };
+  const offerStrong = async (pw) => {
+    if (pw.value || miniFor === pw || !isNewPw(pw) || Date.now() < suppressUntil) return;
+    let gen = null;
+    try { gen = await ipcRenderer.invoke('page:pwGenerate'); } catch {}
+    if (!gen || document.activeElement !== pw || pw.value) return;
+    hide();
+    showMini(pw, 'Savanna', [{ icon: '🔑', text: S.strong || 'Use strong password', sub: gen, pick: () => {
+      for (const f of newFields(pw)) { setValue(f, gen); glow(f); }
+      suppressUntil = Date.now() + 5000;
+    } }]);
+  };
+  const wiredNew = new WeakSet();
+  const scanNew = () => {
+    for (const pw of document.querySelectorAll('input[type=password]')) {
+      if (wiredNew.has(pw)) continue;
+      wiredNew.add(pw);
+      pw.addEventListener('focus', () => offerStrong(pw));
+      pw.addEventListener('mousedown', (e) => { if (e.isTrusted && document.activeElement === pw) setTimeout(() => offerStrong(pw), 0); });
+      pw.addEventListener('input', () => { if (miniFor === pw && pw.value) hideMini(); });
+      pw.addEventListener('blur', () => setTimeout(() => { if (miniFor === pw) hideMini(); }, 150));
+      if (document.activeElement === pw) offerStrong(pw);
+    }
+  };
+
+  // ---- one-time codes (2FA) of saved logins
+  const isOtp = (x) => x.tagName === 'INPUT' && !x.readOnly && !x.disabled && ['text', 'tel', 'number', ''].includes(x.type) && visible(x)
+    && (/one-time-code/.test(x.autocomplete || '')
+      || (/otp|totp|2fa|mfa|one.?time|verif\w*.?code|auth\w*.?code|security.?code|kod.?(weryf|jednoraz|uwierz)|token/i.test(pwKey(x))
+        && !/cvc|cvv|card|karty|zip|postal|pocztow|captcha|sms|phone|telefon|promo|coupon|kupon/i.test(pwKey(x))));
+  const fillCode = (field, code) => {
+    if (field.maxLength === 1) {   // one box per digit
+      const boxes = [...(field.form || field.parentElement.parentElement || document).querySelectorAll('input')].filter((x) => x.maxLength === 1 && visible(x));
+      const start = Math.max(0, boxes.indexOf(field));
+      [...code].forEach((d, i) => { const b = boxes[start + i]; if (b) { setValue(b, d); glow(b); } });
+      return;
+    }
+    setValue(field, code); glow(field);
+  };
+  const offerOtp = async (field) => {
+    if (field.value || miniFor === field) return;
+    let list = [];
+    try { list = await ipcRenderer.invoke('page:otpQuery'); } catch {}
+    if (!list.length || document.activeElement !== field || field.value) return;
+    hide();
+    showMini(field, S.otpHead || 'Savanna', list.slice(0, 6).map((it) => ({ icon: '🔢', text: S.otpFill || 'Fill code', sub: it.username || '—', pick: async () => {
+      const code = await ipcRenderer.invoke('page:otpFill', it.id);
+      if (code) fillCode(field, code);
+    } })));
+  };
+  const wiredOtp = new WeakSet();
+  const scanOtp = () => {
+    for (const x of document.querySelectorAll('input')) {
+      if (wiredOtp.has(x) || !isOtp(x)) continue;
+      wiredOtp.add(x);
+      x.addEventListener('focus', () => offerOtp(x));
+      x.addEventListener('mousedown', (e) => { if (e.isTrusted && document.activeElement === x) setTimeout(() => offerOtp(x), 0); });
+      x.addEventListener('blur', () => setTimeout(() => { if (miniFor === x) hideMini(); }, 150));
+      if (document.activeElement === x) offerOtp(x);
+    }
+  };
+  const scanAll = () => { scan(); scanNew(); scanOtp(); };
+
   window.addEventListener('scroll', hide, true);
-  const start = () => { scan(); new MutationObserver((ms) => { if (ms.every((m) => [...m.addedNodes, ...m.removedNodes].every((n) => n === box || n.nodeName === 'SAVANNA-AUTOFILL'))) return; clearTimeout(start.t); start.t = setTimeout(scan, 300); }).observe(document.documentElement, { childList: true, subtree: true }); };
+  const start = () => { scanAll(); new MutationObserver((ms) => { if (ms.every((m) => [...m.addedNodes, ...m.removedNodes].every((n) => n === box || n.nodeName === 'SAVANNA-AUTOFILL'))) return; clearTimeout(start.t); start.t = setTimeout(scanAll, 300); }).observe(document.documentElement, { childList: true, subtree: true }); };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 }
 
@@ -521,4 +638,96 @@ if (window.isSecureContext && /^https?:$/.test(location.protocol)) {
   document.addEventListener('mousedown', (e) => { if (cbox && e.target !== cbox && !cbox.contains(e.target)) hideC(); }, true);
   const startC = () => { scanC(); new MutationObserver(() => { clearTimeout(startC.t); startC.t = setTimeout(scanC, 400); }).observe(document.documentElement, { childList: true, subtree: true }); };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startC); else startC();
+}
+
+// ---------------------------------------------------------------- hide items on a page (Safari's Distraction Control)
+// Items you hid stay hidden on this site through a user stylesheet. "Hide items…" turns on a picker: the item under
+// the pointer is outlined, a click hides it (the click never reaches the page), Escape or "Done" ends it.
+if (/^https?:$/.test(location.protocol) && window.top === window) {
+  const rule = (sel) => `${sel}{display:none!important}`;
+  const apply = (list) => { for (const sel of list || []) { try { document.querySelector(sel); webFrame.insertCSS(rule(sel), { cssOrigin: 'user' }); } catch {} } };
+  apply(cfg.hide);
+  const esc = (s) => CSS.escape(s);
+  const volatile = /\d{4,}|^(is-|has-)?(active|hover|focus|focused|open|opened|visible|selected|show|shown|sticky|fixed)$|^(css|sc|jsx|svelte|emotion)-|__[a-z0-9]{5,}$/i;
+  const unique = (sel) => { try { return document.querySelectorAll(sel).length === 1; } catch { return false; } };
+  function selectorFor(el) {
+    const parts = [];
+    for (let e = el; e && e.nodeType === 1 && e !== document.documentElement; e = e.parentElement) {
+      if (e.id && !/\d{3,}|^[a-f0-9-]{12,}$/i.test(e.id) && unique('#' + esc(e.id))) { parts.unshift('#' + esc(e.id)); if (unique(parts.join(' > '))) return parts.join(' > '); break; }
+      if (e === document.body) { parts.unshift('body'); break; }
+      let p = e.tagName.toLowerCase();
+      const cls = [...e.classList].filter((c) => !volatile.test(c) && c.length < 40).slice(0, 3);
+      p += cls.map((c) => '.' + esc(c)).join('');
+      const par = e.parentElement;
+      if (par) {
+        const same = [...par.children].filter((x) => x.tagName === e.tagName && cls.every((c) => x.classList.contains(c)));
+        if (same.length > 1) p += `:nth-of-type(${[...par.children].filter((x) => x.tagName === e.tagName).indexOf(e) + 1})`;
+      }
+      parts.unshift(p);
+      if (parts.length >= 2 && unique(parts.join(' > '))) return parts.join(' > ');
+    }
+    return parts.join(' > ');
+  }
+  // the item to hide: the outermost wrapper with the same box, and never a tiny inline bit
+  function pickTarget(t) {
+    if (!t || t.nodeType !== 1 || t === document.body || t === document.documentElement) return null;
+    let e = t;
+    for (;;) {
+      const p = e.parentElement;
+      if (!p || p === document.body || p === document.documentElement) break;
+      const a = e.getBoundingClientRect(), b = p.getBoundingClientRect();
+      const same = Math.abs(a.width - b.width) < 3 && Math.abs(a.height - b.height) < 3;
+      if (same || a.width < 40 || a.height < 18) e = p; else break;
+    }
+    const r = e.getBoundingClientRect();
+    if (r.width >= innerWidth - 4 && r.height >= innerHeight - 4) return null;   // the whole page
+    return e;
+  }
+  let picking = false, box = null, cur = null;
+  const outline = () => {
+    if (!box) {
+      box = document.createElement('savanna-picker');
+      const root = box.attachShadow({ mode: 'closed' });
+      root.innerHTML = '<style>div{position:fixed;pointer-events:none;border-radius:6px;background:rgba(124,92,255,.18);box-shadow:0 0 0 2px #7c5cff,0 0 18px rgba(124,92,255,.55);transition:all .08s}</style><div></div>';
+      box._d = root.querySelector('div');
+      for (const [k, v] of Object.entries({ position: 'fixed', inset: '0', 'pointer-events': 'none', 'z-index': '2147483647', display: 'block' })) box.style.setProperty(k, v, 'important');
+    }
+    if (!box.isConnected) document.documentElement.appendChild(box);
+    return box._d;
+  };
+  const paint = () => {
+    const d = outline();
+    if (!cur || !cur.isConnected) { d.style.display = 'none'; return; }
+    const r = cur.getBoundingClientRect();
+    Object.assign(d.style, { display: 'block', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
+  };
+  const stopEv = (e) => { if (!picking || !e.isTrusted) return; e.preventDefault(); e.stopImmediatePropagation(); };
+  const onMove = (e) => { if (!picking) return; const t = pickTarget(e.target); if (t !== cur) { cur = t; paint(); } };
+  const onClick = (e) => {
+    if (!picking || !e.isTrusted || e.button !== 0) return;
+    stopEv(e);
+    const t = pickTarget(e.target);
+    if (!t) return;
+    const sel = selectorFor(t);
+    if (!sel || sel === 'body') return;
+    t.style.setProperty('transition', 'opacity .3s, transform .3s', 'important');
+    t.style.setProperty('opacity', '0', 'important');
+    t.style.setProperty('transform', 'scale(.96)', 'important');
+    setTimeout(() => { apply([sel]); cur = null; paint(); }, 320);
+    ipcRenderer.send('page:hideAdd', sel);
+  };
+  const onKey = (e) => { if (picking && e.key === 'Escape') { stopEv(e); ipcRenderer.send('page:pickEnd'); setPick(false); } };
+  function setPick(on) {
+    if (on === picking) return;
+    picking = on;
+    const f = on ? 'addEventListener' : 'removeEventListener';
+    window[f]('mousemove', onMove, true);
+    for (const ev of ['mousedown', 'mouseup', 'pointerdown', 'pointerup', 'auxclick', 'dblclick', 'contextmenu']) window[f](ev, stopEv, true);
+    window[f]('click', onClick, true);
+    window[f]('keydown', onKey, true);
+    window[f]('scroll', paint, true);
+    if (!on) { cur = null; if (box) box.remove(); }
+    document.documentElement.style.cursor = on ? 'crosshair' : '';
+  }
+  ipcRenderer.on('savanna:pick', (_e, on) => setPick(!!on));
 }

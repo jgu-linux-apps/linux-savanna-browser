@@ -50,6 +50,7 @@
         <span id="inlinehint" hidden></span>
         <div id="display"></div>
         <button id="pillaud" class="pillbtn" hidden><svg><use href="#i-speaker"/></svg></button>
+        <button id="zoomind" class="pillbtn" hidden></button>
         <button id="star" class="pillbtn" data-tip="addBookmark"><svg><use href="#i-star"/></svg></button>
         <button id="reload" class="pillbtn" data-tip="reload"><svg><use href="#i-reload"/></svg></button>
         <div id="progress"></div>
@@ -66,6 +67,7 @@
     </div>
   </div>
   <div id="bmbar" hidden></div>
+  <div id="hidebar" hidden><span id="hidetext"></span><span id="hidecount"></span><button id="hidedone" class="pbtn primary"></button></div>
   <div id="findbar" hidden>
     <svg class="fi"><use href="#i-search"/></svg>
     <input id="findinput" spellcheck="false">
@@ -81,6 +83,11 @@
 <div id="shieldpop" class="pop" hidden></div>
 <div id="dlpop" class="pop" hidden></div>
 <div id="pwpop" class="pop" hidden></div>
+<div id="bmpop" class="pop" hidden><div class="pwh"><span class="pwk"><svg><use href="#i-star"/></svg></span><div><b id="bmptitle"></b><div id="bmpurl" class="pwu"></div></div></div>
+  <label id="bmpnamel"></label><input id="bmpname" spellcheck="false"><label id="bmpfolderl"></label><select id="bmpfolder"></select>
+  <div class="pwa"><button id="bmpremove" class="pbtn link"></button><button id="bmpdone" class="pbtn primary"></button></div></div>
+<div id="qrpop" class="pop" hidden><b id="qrtitle"></b><div id="qrbox"><img id="qrimg" alt=""></div><div id="qrurl"></div><div id="qrhint"></div>
+  <div class="pwa"><button id="qrcopy" class="pbtn link"></button><button id="qrdone" class="pbtn primary"></button></div></div>
 <div id="namepop" class="pop" hidden><b id="nametitle"></b><input id="nameinput" spellcheck="false"><div class="pwa"><button id="namecancel" class="pbtn"></button><button id="nameok" class="pbtn primary"></button></div></div>
 
 <script src="app.js"></script>

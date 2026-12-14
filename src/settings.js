@@ -37,6 +37,9 @@ const DEFAULTS = {
   darkToggled: [],         // sites where the user flipped dark mode for this site
   downloadDir: '',         // '' = the system Downloads folder
   downloadAsk: false,      // ask where to save every download
+  shieldPolish: true,      // Polish filter list (MajkiIT) on top of EasyList/EasyPrivacy
+  shieldCookies: true,     // hide cookie banners (EasyList Cookie, uBlock annoyances-cookies, Polish GDPR list)
+  phishing: true,          // stop pages on open phishing lists (CERT Polska, phishing-filter)
 };
 
 const settings = Object.assign({}, DEFAULTS, readJSON('settings.json', {}));

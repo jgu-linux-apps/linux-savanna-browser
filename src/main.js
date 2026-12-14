@@ -4,7 +4,7 @@
    and one sandboxed WebContentsView per tab. Savanna's own pages live under savanna://. */
 const {
   app, BaseWindow, WebContentsView, session, protocol, ipcMain, Menu, nativeTheme, clipboard,
-  shell, dialog, net, Notification, desktopCapturer,
+  shell, dialog, net, Notification, desktopCapturer, screen,
 } = require('electron');
 const fs = require('fs');
 const path = require('path');
@@ -28,9 +28,10 @@ const safariExport = require('./safariExport');
 const icloud = require('./icloud');
 const profile = require('./profile');
 const keyring = require('./keyring');
+const pwtools = require('./pwtools');
 
 const NEWTAB = 'savanna://newtab/';
-const PAGES = ['newtab', 'history', 'bookmarks', 'settings', 'passwords', 'cards', 'iphone', 'https-error', 'error'];
+const PAGES = ['newtab', 'history', 'downloads', 'phishing', 'bookmarks', 'settings', 'passwords', 'cards', 'iphone', 'https-error', 'error'];
 const SEED = crypto.randomBytes(4).readUInt32LE(0);
 const asset = (f) => path.join(__dirname, 'assets', f);
 
@@ -52,6 +53,8 @@ const history = new Map(Object.entries(store.readJSON('history.json', {})));  //
 const saveHistory = () => store.saveSoon('history.json', () => Object.fromEntries(history), 3000);
 const stats = Object.assign({ total: 0, since: Date.now() }, store.readJSON('stats.json', {}));
 const permissions = store.readJSON('permissions.json', {});  // "origin|perm" -> true/false
+const hiddenItems = store.readJSON('hidden.json', {});        // host -> CSS selectors of items you hid (Distraction Control)
+const saveHidden = () => store.saveSoon('hidden.json', () => hiddenItems);
 const closedTabs = [];
 let drmReady = false;
 
@@ -190,9 +193,17 @@ function setupSession(ses, isPrivate) {
 }
 
 // ---------------------------------------------------------------- downloads
-const downloads = [];  // {id, name, path, state, received, total}, newest first
+// {id, name, path, state, received, total, url, host, started, priv}, newest first. Finished downloads of normal windows
+// are kept in downloads.json (the savanna://downloads list survives a restart); private windows leave nothing behind.
+const downloads = [];
 const dlItems = new Map();   // id -> DownloadItem while it runs (for cancel)
 let dlSeq = 0;
+for (const d of store.readJSON('downloads.json', [])) {
+  if (d && typeof d.name === 'string' && typeof d.path === 'string') downloads.push(Object.assign({}, d, { id: ++dlSeq, state: d.state === 'completed' ? 'completed' : 'interrupted', priv: false }));
+}
+const dlSnapshot = () => downloads.filter((d) => !d.priv && d.state !== 'progressing').slice(0, 300)
+  .map(({ name, path: p, state, received, total, url, host, started }) => ({ name, path: p, state, received, total, url, host, started }));
+const saveDownloads = () => store.saveSoon('downloads.json', dlSnapshot, 2000);
 const saveAs = new Set();
 // where downloads go: the folder from Settings when it still exists, else the system Downloads folder
 function dlDir() {
@@ -212,7 +223,10 @@ function onDownload(item, wc) {
   // "Save link as…" and "Ask where to save" leave the path empty, so Electron shows the save dialog
   if (saveAs.delete(url) || settings.downloadAsk) item.setSaveDialogOptions({ defaultPath: path.join(dlDir(), item.getFilename()) });
   else item.setSavePath(uniquePath(dlDir(), item.getFilename()));
-  const d = { id: ++dlSeq, name: item.getFilename(), path: '', state: 'progressing', received: 0, total: item.getTotalBytes() };
+  const ow = wc && !wc.isDestroyed() ? winOf(wc) : null;
+  let host = ''; try { host = new URL(wc && !wc.isDestroyed() && /^https?:/.test(wc.getURL()) ? wc.getURL() : url).hostname.replace(/^www\./, ''); } catch {}
+  const d = { id: ++dlSeq, name: item.getFilename(), path: '', state: 'progressing', received: 0, total: item.getTotalBytes(),
+    url: /^https?:/.test(url) ? url : '', host, started: Date.now(), priv: !!(ow && ow.isPrivate) };
   downloads.unshift(d);
   dlItems.set(d.id, item);
   const push = () => { d.path = item.getSavePath(); d.name = d.path ? path.basename(d.path) : d.name; d.received = item.getReceivedBytes(); d.total = item.getTotalBytes(); broadcastDownloads(); };
@@ -222,6 +236,7 @@ function onDownload(item, wc) {
     d.state = state;
     if (state === 'cancelled' && !d.received) { downloads.splice(downloads.indexOf(d), 1); broadcastDownloads(); return; }   // save dialog closed
     push();
+    saveDownloads();
     // a Safari export from the iPhone (e.g. downloaded from icloud.com): offer the import right away
     if (state === 'completed' && SAFARI_EXPORT_RE.test(path.basename(d.path || ''))) {
       const w = (wc && winOf(wc)) || lastFocused || [...wins][0];
@@ -244,7 +259,9 @@ const dlById = (id) => downloads.find((d) => d.id === id);
 function dlOpen(id) { const d = dlById(id); if (d && d.state === 'completed' && d.path) shell.openPath(d.path).then((err) => err && console.warn('[downloads]', err)); }
 function dlShow(id) { const d = dlById(id); if (d && d.path && fs.existsSync(d.path)) shell.showItemInFolder(d.path); else shell.openPath(dlDir()); }
 function dlCancel(id) { const it = dlItems.get(id); if (it) it.cancel(); }
-function dlClear() { for (let i = downloads.length - 1; i >= 0; i--) if (downloads[i].state !== 'progressing') downloads.splice(i, 1); broadcastDownloads(); }
+function dlClear() { for (let i = downloads.length - 1; i >= 0; i--) if (downloads[i].state !== 'progressing') downloads.splice(i, 1); saveDownloads(); broadcastDownloads(); }
+function dlRemove(id) { const i = downloads.findIndex((d) => d.id === id && d.state !== 'progressing'); if (i >= 0) { downloads.splice(i, 1); saveDownloads(); broadcastDownloads(); } }
+function dlRetry(id) { const d = dlById(id); if (d && d.url && d.state !== 'progressing') { dlRemove(id); session.fromPartition('persist:savanna').downloadURL(d.url); } }
 function openDownloadsFolder() { shell.openPath(dlDir()); }
 function downloadsState() {
   const active = downloads.filter((d) => d.state === 'progressing');
@@ -271,14 +288,23 @@ function updateDock(s) {
     dockPulse.unref();
   }
 }
-function broadcastDownloads() { const s = downloadsState(); for (const w of wins) w.ui('downloads', s); updateDock(s); }
+let dlPageTimer = null;
+function broadcastDownloads() {
+  const s = downloadsState(); for (const w of wins) w.ui('downloads', s); updateDock(s);
+  if (!dlPageTimer) dlPageTimer = setTimeout(() => { dlPageTimer = null; broadcastPages('downloads-changed'); }, 250);   // progress ticks often
+}
+// savanna://downloads: the whole list, with a check that each finished file is still there
+function downloadsList() {
+  return downloads.map(({ id, name, path: p, state, received, total, url, host, started, priv }) => ({ id, name, state, received, total, url, host, started, priv,
+    dir: p ? path.dirname(p) : '', exists: state === 'completed' ? !!p && fs.existsSync(p) : true }));
+}
 
 // ---------------------------------------------------------------- windows and tabs
 const wins = new Set();
 let lastFocused = null;
 const winOf = (wc) => {
   for (const w of wins) {
-    if (w.chrome.webContents === wc) return w;
+    if (w.chrome.webContents === wc || w.status.webContents === wc) return w;
     for (const tab of w.tabs) if (tab.view.webContents === wc) return w;
   }
   return null;
@@ -356,8 +382,19 @@ class Win {
     });
     this.chrome.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     this.chrome.webContents.on('will-navigate', (e) => e.preventDefault());
+    // link status bubble at the bottom of the window: a tiny view of its own above the page, sized to its text
+    this.status = new WebContentsView({
+      webPreferences: { preload: path.join(__dirname, 'uiPreload.js'), sandbox: true, contextIsolation: true, partition: 'savanna-ui', spellcheck: false },
+    });
+    this.status.setBackgroundColor('#00000000');
+    this.status.setVisible(false);
+    this.base.contentView.addChildView(this.status);
+    this.status.webContents.loadFile(path.join(__dirname, 'ui', 'status.html'));
+    this.status.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    this.status.webContents.on('will-navigate', (e) => e.preventDefault());
+    this.statusSeq = 0;
 
-    this.base.on('resize', () => this.layout());
+    this.base.on('resize', () => { this.hideStatus(); this.layout(); });
     for (const ev of ['maximize', 'unmaximize']) this.base.on(ev, () => { this.ui('maximized', this.base.isMaximized()); this.layout(); });
     this.base.on('enter-full-screen', () => { this.ui('fullscreen', true); this.layout(); });
     this.base.on('leave-full-screen', () => { this.htmlFs = false; this.ui('fullscreen', false); this.layout(); });
@@ -403,7 +440,43 @@ class Win {
     }
   }
 
+  // hovered link (Safari's status bar): bottom left, or bottom right while the pointer is where the bubble would be
+  showStatus(url) {
+    clearTimeout(this.statusTimer);
+    if (!url || this.overlay || this.status.webContents.isDestroyed()) { this.statusTimer = setTimeout(() => this.hideStatus(), 90); return; }
+    let text = String(url);
+    try { text = decodeURI(text); } catch {}
+    if (text.length > 500) text = text.slice(0, 500) + '…';
+    const [w, h] = this.base.getContentSize();
+    const max = Math.max(160, Math.min(900, Math.round(w * 0.6)));
+    let right = false;
+    try {
+      const c = screen.getCursorScreenPoint(), b = this.base.getContentBounds();
+      right = c.x - b.x < max + 24 && c.y - b.y > h - 70;
+    } catch {}
+    this.statusWant = { seq: ++this.statusSeq, right };
+    this.status.webContents.send('ui:status', { seq: this.statusSeq, text, max, right });
+  }
+
+  placeStatus(seq, width, height) {
+    const want = this.statusWant;
+    if (!want || want.seq !== seq || this.overlay || this.base.isDestroyed() || !(width > 0 && height > 0)) return;
+    const [w, h] = this.base.getContentSize();
+    width = Math.min(width, w); height = Math.min(height, 40);
+    this.status.setBounds({ x: want.right ? w - width : 0, y: h - height, width, height });
+    this.base.contentView.addChildView(this.status);   // keep it above the tab views
+    this.status.setVisible(true);
+    this.statusShown = true;
+  }
+
+  hideStatus() {
+    clearTimeout(this.statusTimer);
+    this.statusWant = null;
+    if (this.statusShown && !this.status.webContents.isDestroyed()) { this.status.setVisible(false); this.statusShown = false; }
+  }
+
   setOverlay(on) {
+    if (on) this.hideStatus();
     this.overlay = !!on;
     if (on) this.base.contentView.addChildView(this.chrome);   // re-adding moves it to the top
     this.layout();
@@ -432,7 +505,7 @@ class Win {
   activate(tab) {
     if (!tab || this.base.isDestroyed()) return;
     if (!liveWc(tab)) { if (this.tabs.includes(tab)) this.closeTab(tab); return; }
-    if (this.active && this.active !== tab) this.active.view.setVisible(false);
+    if (this.active && this.active !== tab) { this.active.view.setVisible(false); this.hideStatus(); stopPick(this.active); }
     if (tab.group !== this.group) this.group = tab.group;
     this.active = tab;
     this.lastInGroup.set(this.group, tab);
@@ -584,6 +657,7 @@ class Win {
   onClosed() {
     for (const tab of this.tabs) if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close();
     if (!this.chrome.webContents.isDestroyed()) this.chrome.webContents.close();
+    if (!this.status.webContents.isDestroyed()) this.status.webContents.close();
     wins.delete(this);
     if (lastFocused === this) lastFocused = [...wins].pop() || null;
     if (this.isPrivate) this.ses.clearStorageData().catch(() => {});
@@ -659,6 +733,11 @@ function wireTab(tab) {
   });
   wc.on('did-navigate', (_e, url) => { tab.payPage = isPaymentPage(url); });
   wc.on('did-fail-load', (_e, code, desc, url, isMain) => {
+    if (isMain && shield.phishingStopped(url)) {   // stopped by the phishing lists: warn instead of an error page
+      tab.errorFor = url;
+      wc.loadURL(`savanna://phishing/?u=${encodeURIComponent(url)}`).catch(() => {});
+      return;
+    }
     if (!isMain || code === -3) return;   // -3 = aborted (user navigated away)
     const http = shield.wasUpgraded(url);
     tab.errorFor = http || url;
@@ -672,7 +751,8 @@ function wireTab(tab) {
   wc.on('found-in-page', (_e, r) => win().ui('found', { active: r.activeMatchOrdinal, total: r.matches }));
   wc.on('before-input-event', (e, input) => handleKeys(e, input, win()));
   wc.on('context-menu', (_e, p) => contextMenu(tab, p));
-  wc.on('update-target-url', (_e, url) => win().ui('hover', url));
+  wc.on('update-target-url', (_e, url) => { const w = win(); if (w && w.active === tab) w.showStatus(url); });
+  wc.on('did-start-navigation', (d) => { if (d.isMainFrame && !d.isSameDocument) { const w = win(); if (w && w.active === tab) w.hideStatus(); stopPick(tab); } });
   wc.on('zoom-changed', (_e, dir) => zoom(tab, dir === 'in' ? 1 : -1));
 
   wc.on('will-navigate', (e, url) => {
@@ -840,12 +920,12 @@ function handleKeys(e, input, w) {
     if (lower === 'n' && shift) return run(() => new Win({ isPrivate: true }));
     if (lower === 'l') return run(() => w.focusAddress());
     if (lower === 'r' || k === 'F5') return run(() => wc && (shift || k === 'F5' ? wc.reloadIgnoringCache() : wc.reload()));
-    if (lower === 'd') return run(() => toggleBookmark(w));
+    if (lower === 'd') return run(() => bookmarkPopover(w));
     if (lower === 'b' && shift) return run(() => setSettings({ bookmarksBar: !settings.bookmarksBar }));
     if (lower === 'o' && shift) return run(() => openPage(w, 'savanna://bookmarks/'));
     if (lower === 'f') return run(() => w.ui('find'));
     if (lower === 'p') return run(() => wc && wc.print());
-    if (lower === 'j') return run(openDownloadsFolder);
+    if (lower === 'j') return run(() => openPage(w, 'savanna://downloads/'));
     if (lower === 'q') return run(() => app.quit());
     if (lower === 'i' && shift) return run(() => wc && wc.toggleDevTools());
     if (k === '=' || k === '+') return run(() => tab && zoom(tab, 1));
@@ -887,14 +967,25 @@ function openPage(w, url) {
   else w.addTab(url);
 }
 
-function toggleBookmark(w) {
+// ☆ / Ctrl+D (Safari, Chrome): the page is bookmarked into Favorites right away, then a popover lets you rename it,
+// pick its folder or remove it again. On a page that is already bookmarked the same popover edits it.
+function bookmarkFolders() {
+  const out = [];
+  const walk = (n, depth, title) => { out.push({ id: n.id, title, depth }); for (const c of n.children) if (c.type === 'folder') walk(c, depth + 1, c.title || '…'); };
+  const d = bookmarks.get();
+  walk(d.bar, 0, t('bmBar')); walk(d.other, 0, t('bmOther'));
+  return out;
+}
+function bookmarkPopover(w) {
   const tab = w.active;
   if (!tab) return;
   const url = displayUrl(tab);
   if (!/^https?:/.test(url)) return;
-  const b = bookmarks.findByUrl(url);
-  if (b) bookmarks.remove(b.id);
-  else bookmarks.add({ parentId: 'bar', title: tab.title || url, url });
+  let b = bookmarks.findByUrl(url), added = false;
+  if (!b) { b = bookmarks.add({ parentId: 'bar', title: tab.title || url, url }); added = true; }
+  const [n, parent] = bookmarks.find(b.id);
+  w.focusChrome();
+  w.ui('bmPop', { id: n.id, title: n.title, url: n.url, parentId: parent ? parent.id : 'bar', folders: bookmarkFolders(), added });
 }
 
 // ---------------------------------------------------------------- menus from the toolbar
@@ -940,7 +1031,7 @@ function mainMenu(w, x, y) {
     { type: 'separator' },
     { label: t('history'), accelerator: 'Ctrl+H', click: () => openPage(w, 'savanna://history/') },
     { label: t('bookmarks'), submenu: [
-      { label: t('addBookmark'), accelerator: 'Ctrl+D', click: () => toggleBookmark(w) },
+      { label: t('addBookmark'), accelerator: 'Ctrl+D', click: () => bookmarkPopover(w) },
       { label: t('showBookmarksBar'), type: 'checkbox', checked: settings.bookmarksBar, accelerator: 'Ctrl+Shift+B', click: () => setSettings({ bookmarksBar: !settings.bookmarksBar }) },
       { label: t('manageBookmarks'), accelerator: 'Ctrl+Shift+O', click: () => openPage(w, 'savanna://bookmarks/') },
       { label: t('importBookmarks'), click: () => openPage(w, 'savanna://bookmarks/#import') },
@@ -951,13 +1042,18 @@ function mainMenu(w, x, y) {
     { label: t('passwords'), click: () => openPage(w, 'savanna://passwords/') },
     { label: t('cardsMenu'), click: () => openPage(w, 'savanna://cards/') },
     { label: t('iphoneMenu'), click: () => openPage(w, 'savanna://iphone/') },
-    { label: t('openDownloads'), accelerator: 'Ctrl+J', click: openDownloadsFolder },
+    { label: t('downloads'), accelerator: 'Ctrl+J', click: () => openPage(w, 'savanna://downloads/') },
     { type: 'separator' },
     { label: `${t('zoomOut')}`, accelerator: 'Ctrl+-', enabled: !!tab, click: () => zoom(tab, -1) },
     { label: `${t('zoomReset')} (${wc ? Math.round(wc.getZoomFactor() * 100) : 100}%)`, accelerator: 'Ctrl+0', enabled: !!tab, click: () => zoom(tab, 0) },
     { label: `${t('zoomIn')}`, accelerator: 'Ctrl+=', enabled: !!tab, click: () => zoom(tab, 1) },
     { label: t('find'), accelerator: 'Ctrl+F', click: () => w.ui('find') },
+    ...(tab && /^https?:/.test(wc.getURL()) ? [{ label: t('sendIphone'), click: () => sendToPhone(w) }] : []),
     ...(tab && /^https?:/.test(wc.getURL()) ? [{ label: t('darkThisSite'), type: 'checkbox', checked: darkFor(shield.site(shield.hostOf(wc.getURL()))), click: () => toggleDarkForSite(w) }] : []),
+    ...(tab && /^https?:/.test(wc.getURL()) ? [
+      { label: t('hideItems'), click: () => startPick(tab) },
+      ...(hiddenCount(wc.getURL()) ? [{ label: t('showHidden', hiddenCount(wc.getURL())), click: () => clearHidden(tab) }] : []),
+    ] : []),
     { label: t('print'), accelerator: 'Ctrl+P', enabled: !!tab, click: () => wc.print() },
     { label: t('fullscreen'), accelerator: 'F11', click: () => w.base.setFullScreen(!w.base.isFullScreen()) },
     { type: 'separator' },
@@ -969,6 +1065,54 @@ function mainMenu(w, x, y) {
   ];
   showMenu(w, tpl, x, y, { align: 'right' });
 }
+
+// ---------------------------------------------------------------- send to iPhone: a QR code of the page address
+// (the iPhone camera opens it in Safari; nothing is sent anywhere)
+function sendToPhone(w) {
+  const tab = w.active; const url = tab ? displayUrl(tab) : '';
+  if (!/^https?:/.test(url)) return;
+  const svg = require('./qr').svg(url);
+  w.focusChrome();
+  w.ui('qrPop', { url, title: tab.title || '', img: svg ? 'data:image/svg+xml;base64,' + Buffer.from(svg).toString('base64') : null });
+}
+ipcMain.on('ui:copyText', (_e, text) => { if (typeof text === 'string' && text.length < 5000) clipboard.writeText(text); });
+
+// ---------------------------------------------------------------- hide items on a page (Distraction Control)
+const hiddenCount = (url) => (hiddenItems[shield.hostOf(url)] || []).length;
+function startPick(tab) {
+  const wc = liveWc(tab); if (!wc) return;
+  tab.picking = true; tab.pickCount = 0;
+  try { wc.mainFrame.send('savanna:pick', true); } catch {}
+  tab.win.ui('picker', { count: 0 });
+  wc.focus();
+}
+function stopPick(tab) {
+  if (!tab || !tab.picking) return;
+  tab.picking = false;
+  const wc = liveWc(tab);
+  try { if (wc) wc.mainFrame.send('savanna:pick', false); } catch {}
+  tab.win.ui('picker', null);
+}
+function clearHidden(tab) {
+  const wc = liveWc(tab); if (!wc) return;
+  delete hiddenItems[shield.hostOf(wc.getURL())];
+  saveHidden();
+  wc.reload();
+}
+ipcMain.on('page:hideAdd', (e, sel) => {
+  const tab = tabOf(e.sender);
+  if (!tab || !tab.picking || e.senderFrame.parent || typeof sel !== 'string' || !sel || sel.length > 600 || /[{}]/.test(sel)) return;
+  const host = shield.hostOf(e.senderFrame.url);
+  if (!host) return;
+  if (!tab.win.isPrivate) {
+    const list = hiddenItems[host] || (hiddenItems[host] = []);
+    if (!list.includes(sel)) { list.push(sel); if (list.length > 60) list.shift(); saveHidden(); }
+  }
+  tab.pickCount = (tab.pickCount || 0) + 1;
+  if (tab.win.active === tab) tab.win.ui('picker', { count: tab.pickCount });
+});
+ipcMain.on('page:pickEnd', (e) => { const tab = tabOf(e.sender); if (tab && tab.picking) { tab.picking = false; tab.win.ui('picker', null); } });
+ipcMain.on('ui:pickStop', (e) => { const w = W(e); if (w && w.active) stopPick(w.active); if (AWC(w)) AWC(w).focus(); });
 
 // ---------------------------------------------------------------- updates
 const update = { checking: false, installing: false, progress: 0, latest: null, checked: 0, error: null, message: null };
@@ -1060,6 +1204,7 @@ ipcMain.on('ui:tabMenu', (e, id, x, y) => {
     { label: t('reload'), click: () => wc.reload() },
     { label: t('duplicateTab'), click: () => w.addTab(wc.getURL(), { index: w.tabs.indexOf(tab) + 1 }) },
     { label: wc.isAudioMuted() ? t('unmuteTab') : t('muteTab'), click: () => { wc.setAudioMuted(!wc.isAudioMuted()); w.pushState(); } },
+    { label: t('muteOthers'), enabled: otherAudible(tab), click: () => muteOthers(tab) },
     { label: t('tgMoveTo'), submenu: [
       ...[{ id: null, name: t('tgDefault') }, ...w.groups].filter((g) => g.id !== tab.group).map((g) => ({ label: g.name, click: () => w.moveToGroup(tab, g.id) })),
       { type: 'separator' },
@@ -1070,6 +1215,14 @@ ipcMain.on('ui:tabMenu', (e, id, x, y) => {
     { label: t('closeTab'), accelerator: 'Ctrl+W', click: () => w.closeTab(tab) },
   ], x, y);
 });
+// "Mute other tabs" (Safari/Chrome): every other tab in every window that plays (or may play) sound goes quiet
+const otherAudible = (tab) => [...wins].some((x) => x.tabs.some((o) => o !== tab && liveWc(o) && o.audible && !liveWc(o).isAudioMuted()));
+function muteOthers(tab) {
+  for (const x of wins) {
+    for (const o of x.tabs) { const owc = liveWc(o); if (o !== tab && owc && o.audible && !owc.isAudioMuted()) owc.setAudioMuted(true); }
+    x.pushState();
+  }
+}
 // Right click in the address field: edit menu (Aurora menus are HTML, so Chromium's own field menu never shows).
 // The UI sends the field's text and selection; clipboard work happens here, text changes go back via 'addrEdit'.
 ipcMain.on('ui:addrMenu', (e, x, y, f) => {
@@ -1091,6 +1244,7 @@ ipcMain.on('ui:addrMenu', (e, x, y, f) => {
 });
 ipcMain.on('ui:height', (e, h) => { const w = W(e); if (w && Number.isFinite(h)) { w.chromeH = Math.max(40, Math.min(240, Math.round(h))); w.layout(); } });
 ipcMain.on('ui:overlay', (e, on) => { const w = W(e); w && w.setOverlay(on); });
+ipcMain.on('ui:statusSize', (e, seq, width, height) => { const w = W(e); if (w && e.sender === w.status.webContents) w.placeStatus(seq, width, height); });
 ipcMain.on('ui:win', (e, what) => {
   const w = W(e); if (!w) return;
   if (what === 'min') w.base.minimize();
@@ -1106,7 +1260,17 @@ ipcMain.on('ui:nameResult', (e, id, value) => {
   if (AWC(w)) AWC(w).focus();
   if (fn) fn(value == null ? null : String(value));
 });
-ipcMain.on('ui:bookmark', (e) => { const w = W(e); w && toggleBookmark(w); });
+ipcMain.on('ui:zoom', (e, dir) => { const w = W(e); if (w && w.active) zoom(w.active, dir === 1 ? 1 : dir === -1 ? -1 : 0); });
+ipcMain.on('ui:bookmark', (e) => { const w = W(e); w && bookmarkPopover(w); });
+// the ☆ popover: rename / move the bookmark ("Done"), or remove it
+ipcMain.on('ui:bmPopDone', (e, id, title, parentId) => {
+  const [n, parent] = bookmarks.find(String(id || ''));
+  if (!n || n.type !== 'url') return;
+  if (typeof title === 'string' && title.trim() && title.trim() !== n.title) bookmarks.update(n.id, { title: title.trim() });
+  if (parentId && parent && parentId !== parent.id) bookmarks.move(n.id, String(parentId));
+  const w = W(e); if (AWC(w)) AWC(w).focus();
+});
+ipcMain.on('ui:bmPopRemove', (e, id) => { bookmarks.remove(String(id || '')); const w = W(e); if (AWC(w)) AWC(w).focus(); });
 ipcMain.on('ui:barFolder', (e, id, x, y) => {
   const w = W(e); if (!w) return;
   const find = (n) => { if (n.id === id) return n; for (const c of n.children || []) { const r = find(c); if (r) return r; } return null; };
@@ -1116,7 +1280,8 @@ ipcMain.on('ui:barFolder', (e, id, x, y) => {
   showMenu(w, items, x, y);
 });
 // downloads popover (toolbar button and the automatic one after a download): actions on one file
-ipcMain.on('ui:dl', (_e, action, id) => {
+ipcMain.on('ui:dl', (e, action, id) => {
+  if (action === 'page') { const w = W(e); if (w) openPage(w, 'savanna://downloads/'); return; }
   if (action === 'open') dlOpen(id);
   else if (action === 'show') dlShow(id);
   else if (action === 'cancel') dlCancel(id);
@@ -1275,6 +1440,26 @@ ipcMain.handle('page:cardFill', async (e, id) => {
   return { number, holder: c.holder, expMonth: c.expMonth, expYear: c.expYear };
 });
 
+// strong password for a sign-up / change-password form (Safari's "Use Strong Password")
+ipcMain.handle('page:pwGenerate', (e) => {
+  const o = frameOrigin(e); const tab = tabOf(e.sender);
+  if (!o || !tab || !settings.savePasswords || !passwords.status().available) return null;
+  return pwtools.generate();
+});
+// one-time code fields: the codes of saved logins for this site (filled after a real click on our list)
+ipcMain.handle('page:otpQuery', (e) => {
+  const o = frameOrigin(e);
+  if (!o || !settings.autofillPasswords || !tabOf(e.sender) || !passwords.status().available) return [];
+  const withOtp = new Set(passwords.list().filter((x) => x.otp).map((x) => x.id));
+  return passwords.forOrigin(o, shield.site).filter((x) => withOtp.has(x.id)).map(({ id, username }) => ({ id, username }));
+});
+ipcMain.handle('page:otpFill', async (e, id) => {
+  const o = frameOrigin(e);
+  if (!o || !tabOf(e.sender) || !passwords.forOrigin(o, shield.site).some((x) => x.id === id)) return null;
+  const c = await passwords.otpCode(id);
+  return c ? c.code : null;
+});
+
 // multi-step logins: the account chosen on the user-name screen is filled on the password screen (same site, 3 min)
 ipcMain.on('page:pwChosen', (e, id) => {
   const o = frameOrigin(e); const tab = tabOf(e.sender);
@@ -1396,8 +1581,11 @@ ipcMain.on('page:config', (e) => {
   const s = shield.site(shield.hostOf(top));
   const seed = (SEED ^ crypto.createHash('sha1').update(s).digest().readUInt32LE(0)) >>> 0;
   const signin = shield.isSignInHost(top) || shield.isSignInHost(e.senderFrame && e.senderFrame.url);   // keep Google sign-in untouched
-  e.returnValue = { gpc: settings.gpc && !signin, fp: settings.fingerprint && !!s && !internal(top) && !signin, seed, dark: !!s && /^https?:/.test(top) && darkForUrl(top) && !signin,
+  const host = shield.hostOf(top);
+  const hide = !e.senderFrame.parent && /^https?:/.test(top) && Array.isArray(hiddenItems[host]) ? hiddenItems[host] : [];
+  e.returnValue = { hide, gpc: settings.gpc && !signin, fp: settings.fingerprint && !!s && !internal(top) && !signin, seed, dark: !!s && /^https?:/.test(top) && darkForUrl(top) && !signin,
     pw: /^https?:/.test(e.senderFrame.url || '') && (settings.autofillPasswords || settings.savePasswords),
+    str: { strong: t('pwStrong'), otpFill: t('otpFill'), otpHead: t('otpHead') },
     shown: (() => { const tb = tabOf(e.sender); return !tb || tb.everShown !== false; })() };
 });
 page('strings', () => i18n.table());
@@ -1450,6 +1638,18 @@ page('downloads:pickDir', async (e) => {
   if (!r.canceled && r.filePaths[0]) setSettings({ downloadDir: r.filePaths[0] });
   return { dir: dlDir(), custom: !!settings.downloadDir };
 });
+page('downloads:list', () => downloadsList());
+page('downloads:act', (_e, action, id) => {
+  id = Number(id);
+  if (action === 'open') dlOpen(id);
+  else if (action === 'show') dlShow(id);
+  else if (action === 'cancel') dlCancel(id);
+  else if (action === 'remove') dlRemove(id);
+  else if (action === 'retry') dlRetry(id);
+  else if (action === 'clear') dlClear();
+  else if (action === 'folder') openDownloadsFolder();
+  return true;
+});
 page('downloads:resetDir', () => { setSettings({ downloadDir: '' }); return { dir: dlDir(), custom: false }; });
 page('about', () => ({ version: pkg.version, date: pkg.releaseDate, chrome: process.versions.chrome, electron: process.versions.electron, drm: drmReady, shield: shield.info(-1, '') }));
 page('cards:list', () => cards.list());
@@ -1477,6 +1677,47 @@ page('passwords:update', async (_e, id, a) => {
   return passwords.update(id, a || {});
 });
 page('passwords:remove', (_e, id) => passwords.remove(id));
+page('passwords:generate', () => pwtools.generate());
+// security recommendations: weak and reused passwords (computed here, the page only gets ids and reasons)
+let auditCache = null;
+passwords.onChange(() => { auditCache = null; });
+page('passwords:audit', async () => {
+  if (!auditCache) auditCache = pwtools.audit(await passwords.auditList(shield.site));
+  return { audit: auditCache, leaks };
+});
+// leaked passwords, only when you ask: k-anonymity range query (Have I Been Pwned) - only the first 5 characters of
+// each password's SHA-1 leave the computer, the rest is compared here
+let leaks = null;   // { at, checked, ids: {id: times seen} }
+page('passwords:leakCheck', async () => {
+  const list = await passwords.auditList(shield.site);
+  const byPrefix = new Map();
+  for (const x of list) {
+    const h = crypto.createHash('sha1').update(x.password).digest('hex').toUpperCase();
+    if (!byPrefix.has(h.slice(0, 5))) byPrefix.set(h.slice(0, 5), []);
+    byPrefix.get(h.slice(0, 5)).push([h.slice(5), x.id]);
+  }
+  list.length = 0;
+  const base = process.env.SAVANNA_TEST_HIBP || 'https://api.pwnedpasswords.com';
+  const ids = {};
+  let failed = 0;
+  const prefixes = [...byPrefix.keys()];
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    while (prefixes.length) {
+      const p = prefixes.shift();
+      try {
+        const res = await net.fetch(`${base}/range/${p}`, { headers: { 'Add-Padding': 'true', 'User-Agent': 'Savanna-Browser' } });
+        if (!res.ok) throw new Error(res.status);
+        const seen = new Map((await res.text()).split(/\r?\n/).map((l) => l.split(':')).filter((a) => a.length === 2).map(([suf, n]) => [suf.trim(), Number(n)]));
+        for (const [suf, id] of byPrefix.get(p)) if (seen.get(suf) > 0) ids[id] = seen.get(suf);
+      } catch { failed++; }
+    }
+  }));
+  leaks = { at: Date.now(), checked: [...byPrefix.values()].reduce((a, v) => a + v.length, 0), ids, failed };
+  return leaks;
+});
+page('passwords:setOtp', (_e, id, input) => passwords.setOtp(id, String(input || '')));
+page('passwords:removeOtp', (_e, id) => passwords.removeOtp(id));
+page('passwords:otp', async (_e, id) => ((await verifyUser()) ? passwords.otpCode(id) : false));
 page('passwords:export', async (e) => {
   if (!(await verifyUser())) return false;
   const w = winOf(e.sender);
@@ -1652,7 +1893,7 @@ async function icloudAutoCheck() {
   }
 }
 // ---- encrypted Savanna profile (backup / restore)
-const PROFILE_SETTINGS = ['search', 'shield', 'httpsOnly', 'thirdPartyCookies', 'fingerprint', 'stripTracking', 'gpc', 'restoreSession',
+const PROFILE_SETTINGS = ['search', 'shield', 'shieldPolish', 'shieldCookies', 'phishing', 'httpsOnly', 'thirdPartyCookies', 'fingerprint', 'stripTracking', 'gpc', 'restoreSession',
   'bookmarksBar', 'doh', 'language', 'updateCheck', 'savePasswords', 'autofillPasswords', 'darkMode', 'darkToggled'];
 const profileFile = () => { const d = path.join(store.dir(), 'profile-backup'); fs.mkdirSync(d, { recursive: true, mode: 0o700 }); return path.join(d, 'Savanna Profile.savanna'); };
 async function profileKey() {
@@ -1857,7 +2098,21 @@ page('httpsContinue', (e, httpUrl) => {
   if (tab) { tab.errorFor = null; tab.view.webContents.loadURL(httpUrl); }
   return true;
 });
-page('back', (e) => { const nh = e.sender.navigationHistory; if (nh.canGoBack()) nh.goBack(); else e.sender.loadURL(NEWTAB); });
+page('phishingContinue', (e, url) => {
+  if (!/^https?:\/\//.test(url)) return false;
+  shield.phishingBypass(url);
+  const tab = tabOf(e.sender);
+  if (tab) { tab.errorFor = null; tab.view.webContents.loadURL(url); }
+  return true;
+});
+page('shield:lists', () => ({ phishing: shield.phishingInfo(), engine: shield.listKey() }));
+// "Back" on an error or warning page skips the entries of the page that failed (else it would just fail again)
+page('back', (e) => {
+  const nh = e.sender.navigationHistory, tab = tabOf(e.sender), bad = tab && tab.errorFor;
+  let i = nh.getActiveIndex() - 1;
+  while (i >= 0 && bad && nh.getEntryAtIndex(i) && nh.getEntryAtIndex(i).url === bad) i--;
+  if (i >= 0) nh.goToIndex(i); else e.sender.loadURL(NEWTAB);
+});
 page('retry', (e, url) => { const tab = tabOf(e.sender); if (tab && /^https?:/.test(url)) { tab.errorFor = null; e.sender.loadURL(url); } });
 page('open', (e, url, how) => {
   if (!/^(https?|savanna):/.test(url)) return;
@@ -1877,7 +2132,10 @@ passwords.onChange(() => broadcastPages('passwords-changed'));
 cards.onChange(() => broadcastPages('cards-changed'));
 bookmarks.onChange(() => { for (const w of wins) w.pushState(); broadcastPages('bookmarks-changed'); });
 let lastDarkMode = settings.darkMode;
+let lastLists = `${settings.shieldPolish}|${settings.shieldCookies}`, lastPhishing = settings.phishing;
 onSettings(() => {
+  if (`${settings.shieldPolish}|${settings.shieldCookies}` !== lastLists) { lastLists = `${settings.shieldPolish}|${settings.shieldCookies}`; shield.rebuild().then(() => broadcastPages('settings-changed')); }
+  if (settings.phishing !== lastPhishing) { lastPhishing = settings.phishing; if (settings.phishing) shield.loadPhishing().then(() => broadcastPages('settings-changed')).catch(() => {}); }
   if (settings.darkMode !== lastDarkMode) { lastDarkMode = settings.darkMode; applyDarkEverywhere(); }
   for (const w of wins) w.pushState();
   broadcastPages('settings-changed');
@@ -1944,7 +2202,7 @@ app.on('before-quit', () => {
   passwords.flush();
   cards.flush();
   store.flushAll([['history.json', () => Object.fromEntries(history)], ['stats.json', () => stats], ['settings.json', () => settings],
-    ['bookmarks.json', () => bookmarks.get()], ['permissions.json', () => permissions]]);
+    ['bookmarks.json', () => bookmarks.get()], ['permissions.json', () => permissions], ['hidden.json', () => hiddenItems], ['downloads.json', dlSnapshot]]);
 });
 app.on('window-all-closed', () => app.quit());
 app.on('web-contents-created', (_e, wc) => {

@@ -1,0 +1,24 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:">
+<title>Downloads</title>
+<link rel="stylesheet" href="pages.css">
+<link rel="stylesheet" href="history.css">
+<link rel="stylesheet" href="downloads.css">
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <h1 data-s="downloads">Downloads</h1>
+    <input id="search" type="search" data-ph="dpSearch">
+    <button id="folder" class="btn" data-s="openDownloads">Open Downloads folder</button>
+    <button id="clear" class="btn" data-s="dlClear">Clear list</button>
+  </div>
+  <div id="list"></div>
+</div>
+<script src="common.js"></script>
+<script src="downloads.js"></script>
+</body>
+</html>

@@ -8,6 +8,7 @@ const crypto = require('crypto');
 const { safeStorage } = require('electron');
 const { readJSON, saveSoon, writeJSON } = require('./store');
 const keyring = require('./keyring');
+const pwtools = require('./pwtools');
 
 const FILE = 'passwords.json';
 let data = null;
@@ -73,7 +74,7 @@ function originOf(u) {
 
 function list() {
   return load().entries.map((e) => ({ id: e.id, origin: e.origin, username: e.username, title: e.title || '', created: e.created,
-    updated: e.updated, used: e.used || 0, source: e.source || '' }));
+    updated: e.updated, used: e.used || 0, source: e.source || '', otp: !!e.otp }));
 }
 function find(id) { return load().entries.find((e) => e.id === id) || null; }
 
@@ -120,10 +121,39 @@ async function remove(id) {
   const d = load();
   if (!d.entries.some((e) => e.id === id)) return false;
   if (available) await keyring.delete(id);
+  if (available && d.entries.some((e) => e.id === id && e.otp)) await keyring.deleteKey('totp:' + id).catch(() => {});
   d.entries = d.entries.filter((e) => e.id !== id);
   changed();
   return true;
 }
+
+// ---- one-time codes (TOTP): the secret is its own keyring item ("totp:<login id>"); passwords.json only marks the login
+async function setOtp(id, input) {
+  need();
+  const e = find(id);
+  if (!e) return false;
+  const o = pwtools.parseOtp(input);
+  if (!o) throw new Error('bad-otp');
+  await keyring.storeKey('totp:' + id, JSON.stringify(o));
+  e.otp = true; e.updated = Date.now();
+  changed();
+  return true;
+}
+async function removeOtp(id) {
+  need();
+  const e = find(id);
+  if (!e) return false;
+  await keyring.deleteKey('totp:' + id).catch(() => {});
+  delete e.otp; e.updated = Date.now();
+  changed();
+  return true;
+}
+async function otpSecret(id) {
+  const e = find(id);
+  if (!e || !e.otp || !available) return null;
+  try { const s = await keyring.getKey('totp:' + id); return s ? JSON.parse(s) : null; } catch { return null; }
+}
+async function otpCode(id) { const o = await otpSecret(id); return o ? pwtools.totp(o) : null; }
 
 function markUsed(id) { const e = find(id); if (e) { e.used = Date.now(); changed(); } }
 
@@ -165,6 +195,7 @@ async function importEntries(items, source) {
     if (ex) {
       let same = false;
       try { same = (await keyring.get(ex.id)) === it.password; } catch {}
+      if (it.otp && !ex.otp && pwtools.parseOtp(it.otp)) { await keyring.storeKey('totp:' + ex.id, JSON.stringify(pwtools.parseOtp(it.otp))); ex.otp = true; if (same) { updated++; continue; } }
       if (same) { skipped++; continue; }
       await keyring.store(ex.id, ex.origin, ex.username, it.password);
       ex.updated = Date.now(); updated++;
@@ -174,6 +205,7 @@ async function importEntries(items, source) {
     const e = { id: crypto.randomUUID(), origin: o, username: String(it.username || ''), title: String(it.title || ''),
       created: it.created || now, updated: now, used: 0, source };
     await keyring.store(e.id, e.origin, e.username, it.password);
+    if (it.otp && pwtools.parseOtp(it.otp)) { await keyring.storeKey('totp:' + e.id, JSON.stringify(pwtools.parseOtp(it.otp))); e.otp = true; }
     load().entries.push(e);
     added++;
   }
@@ -188,7 +220,22 @@ async function allWithSecrets() {
   for (const e of load().entries) {
     let pw = e.enc ? legacy(e) : null;
     if (pw == null) { try { pw = await keyring.get(e.id); } catch {} }
-    if (pw != null) out.push({ origin: e.origin, username: e.username, password: pw, title: e.title || '', created: e.created, source: e.source || '' });
+    if (pw == null) continue;
+    const otp = e.otp ? await otpSecret(e.id) : null;
+    out.push({ origin: e.origin, username: e.username, password: pw, title: e.title || '', created: e.created, source: e.source || '',
+      otp: otp ? pwtools.otpUri(otp, `${new URL(e.origin).hostname}:${e.username}`) : '' });
+  }
+  return out;
+}
+
+// for the security check: each login's site and password, kept only in the main process
+async function auditList(siteOf) {
+  need();
+  const out = [];
+  for (const e of load().entries) {
+    let pw = e.enc ? legacy(e) : null;
+    if (pw == null) { try { pw = await keyring.get(e.id); } catch {} }
+    if (pw != null) out.push({ id: e.id, site: siteOf(new URL(e.origin).hostname) || e.origin, password: pw });
   }
   return out;
 }
@@ -204,12 +251,12 @@ async function exportAppleCsv() {
   const rows = ['Title,URL,Username,Password,Notes,OTPAuth'];
   for (const e of await allWithSecrets()) {
     const host = new URL(e.origin).hostname;
-    rows.push([q(`${host} (${e.username})`), q(e.origin + '/'), q(e.username), q(e.password), q(''), q('')].join(','));
+    rows.push([q(`${host} (${e.username})`), q(e.origin + '/'), q(e.username), q(e.password), q(''), q(e.otp || '')].join(','));
   }
   return rows.join('\n') + '\n';
 }
 
 module.exports = {
-  init, status, list, reveal, add, update, remove, markUsed, forOrigin, match, isNever, addNever, removeNever, neverList,
+  init, status, list, reveal, add, update, remove, markUsed, setOtp, removeOtp, otpCode, auditList, forOrigin, match, isNever, addNever, removeNever, neverList,
   importEntries, allWithSecrets, exportCsv, exportAppleCsv, originOf, flush, onChange: (fn) => listeners.add(fn),
 };
