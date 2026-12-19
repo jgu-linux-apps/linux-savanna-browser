@@ -5,3 +5,4 @@ build/
 *.deb
 __pycache__/
 build-tmp/
+.cache/

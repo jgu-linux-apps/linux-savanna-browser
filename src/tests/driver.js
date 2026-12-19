@@ -965,6 +965,70 @@ z.close()`, zipPath]);
       note('zoomBadgeOk', at100.hidden && !at125.hidden && at125.text === '125%' && Math.abs(factor - 1.25) < 0.01
         && !flash.hidden && flash.text === '100%' && after.hidden && fw.getZoomFactor() === 1);
     }
+    // ---- translator (offline Bergamot models from SAVANNA_TRANSLATE_FIXTURE): whole page with "Show original", then a selection
+    translator: {
+      if (!process.env.SAVANNA_TRANSLATE_FIXTURE) { note('translatorSkipped', 'no SAVANNA_TRANSLATE_FIXTURE'); break translator; }
+      pages['/tr-de'] = `<!doctype html><html lang="de"><title>Datenschutz und Sicherheit</title><body style="font:16px sans-serif;margin:0;padding:24px;max-width:760px">
+        <h1 id="h">Willkommen in unserem Geschäft</h1>
+        <p id="p1">Der Datenschutz ist uns sehr wichtig. Wir speichern keine persönlichen Daten und geben sie nicht an Dritte weiter.</p>
+        <p id="p2">Lesen Sie unsere <a id="tl" href="/feats-target/a-long-path">Datenschutzerklärung</a> und die <b>Nutzungsbedingungen</b>, bevor Sie sich anmelden.</p>
+        <p id="p3">Installieren Sie das Paket mit <code id="c1">npm install paket</code> und starten Sie den Server neu.</p>
+        <pre id="pre1">Dieser Text bleibt unverändert.</pre>
+        <p><input id="in1" value="Hallo Welt"> <textarea id="ta1">Guten Morgen</textarea></p>
+        <p id="p4">Die Lieferung dauert in der Regel zwei bis drei Werktage.</p></body></html>`;
+      w.addTab(base + '/tr-de'); const tw = w.active.view.webContents; const ttab = w.active; await loaded(tw);
+      for (let i = 0; i < 40 && !(ttab.tr && ttab.tr.offer); i++) await wait(200);
+      await wait(300);
+      await tw.executeJavaScript("window.__clicks = 0; document.getElementById('tl').addEventListener('click', (e) => { e.preventDefault(); window.__clicks++; }); 1");
+      const offer = { lang: ttab.tr && ttab.tr.lang, icon: await js("document.getElementById('trbtn').hidden ? '' : document.getElementById('trbtn').className") };
+      const origHtml = await tw.executeJavaScript('document.body.innerHTML');
+      await js("document.getElementById('trbtn').click()"); await wait(900);
+      const pop = await js("({ shown: !document.getElementById('trpop').hidden, from: document.getElementById('trpfrom').value, to: document.getElementById('trpto').value, title: document.getElementById('trptitle').textContent, note: document.getElementById('trpnote').textContent })");
+      await shot(w, '41-translate-popover');
+      await js("document.getElementById('trpgo').click()");
+      for (let i = 0; i < 120 && !(ttab.tr && ttab.tr.state === 'done'); i++) await wait(250);
+      await wait(1400);   // the popover closes itself after "done"
+      const page = await tw.executeJavaScript(`({ h: document.getElementById('h').textContent, p2: document.getElementById('p2').textContent, code: document.getElementById('c1').textContent, p3: document.getElementById('p3').textContent,
+        pre: document.getElementById('pre1').textContent, in1: document.getElementById('in1').value, ta: document.getElementById('ta1').value, title: document.title,
+        linkSame: document.getElementById('tl') === document.querySelector('#p2 a'), link: document.getElementById('tl').textContent })`);
+      await tw.executeJavaScript("document.getElementById('tl').click(); 1");
+      const clicks = await tw.executeJavaScript('window.__clicks');
+      const st = { state: ttab.tr && ttab.tr.state, icon: await js("document.getElementById('trbtn').className"), popClosed: await js("document.getElementById('trpop').hidden"), overlay: w.overlay };
+      await shot(w, '42-translated-page');
+      // content added after the translation is translated too
+      await tw.executeJavaScript("(() => { const d = document.createElement('p'); d.id = 'late'; d.textContent = 'Vielen Dank für Ihren Besuch.'; document.body.appendChild(d); })()");
+      await wait(3000);
+      const late = await tw.executeJavaScript("document.getElementById('late').textContent");
+      await openMain(); await pickMenu(i18.t('trShowOriginal')); await wait(900);
+      const back = await tw.executeJavaScript("(() => { document.getElementById('late').remove(); return { html: document.body.innerHTML, title: document.title }; })()");
+      note('trPage', { offer, pop, page, clicks, st, late, restored: back.html === origHtml, title: back.title, state: ttab.tr && ttab.tr.state });
+      note('trPageOk', offer.lang === 'de' && /offer/.test(offer.icon) && pop.shown && pop.from === 'de' && pop.to === 'pl' && st.state === 'done' && /done/.test(st.icon) && st.popClosed && !st.overlay
+        && !/Willkommen/.test(page.h) && /[ąęłńóśźżć]|sklep/i.test(page.h + page.p2) && page.code === 'npm install paket' && /npm install paket\s/.test(page.p3) && page.pre === 'Dieser Text bleibt unverändert.'
+        && page.in1 === 'Hallo Welt' && page.ta === 'Guten Morgen' && page.linkSame && page.link !== 'Datenschutzerklärung' && clicks === 1
+        && page.title !== 'Datenschutz und Sicherheit' && !/Vielen/.test(late) && back.html === origHtml && back.title === 'Datenschutz und Sicherheit');
+      // selected text: right-click it, "Translate selection" in the Aurora context menu, then "Replace on page"
+      await tw.executeJavaScript("(() => { const r = document.createRange(); r.selectNodeContents(document.getElementById('p4')); getSelection().removeAllRanges(); getSelection().addRange(r); })()");
+      const pc = await center(tw, '#p4');
+      tw.sendInputEvent({ type: 'mouseMove', x: pc.x, y: pc.y }); await wait(60);
+      tw.sendInputEvent({ type: 'mouseDown', x: pc.x, y: pc.y, button: 'right', clickCount: 1 }); await wait(60);
+      tw.sendInputEvent({ type: 'mouseUp', x: pc.x, y: pc.y, button: 'right', clickCount: 1 }); await wait(1000);
+      const menuHas = await js(`[...document.querySelectorAll('.mi .ml')].some((x) => x.textContent === ${JSON.stringify(i18.t('trSelection'))})`);
+      await pickMenu(i18.t('trSelection'));
+      let sel = null;
+      for (let i = 0; i < 80; i++) {
+        sel = await js("({ shown: !document.getElementById('trsel').hidden, out: document.getElementById('trsout').textContent, cls: document.getElementById('trsout').className, from: document.getElementById('trsfrom').value, to: document.getElementById('trsto').value })");
+        if (sel.shown && sel.out && !sel.cls) break;
+        await wait(250);
+      }
+      await shot(w, '43-translate-selection');
+      await js("document.getElementById('trsrepl').click()"); await wait(700);
+      const replaced = await tw.executeJavaScript("document.getElementById('p4').textContent");
+      note('trSelection', { menuHas, sel, replaced, overlay: w.overlay });
+      note('trSelectionOk', menuHas && sel.shown && sel.from === 'de' && sel.to === 'pl' && !/Lieferung/.test(sel.out) && /dni|dostaw/i.test(sel.out) && replaced === sel.out && !w.overlay);
+      w.addTab('savanna://settings/#translate'); await loaded(w.active.view.webContents); await wait(900);
+      await w.active.view.webContents.executeJavaScript("document.getElementById('translate').scrollIntoView()");
+      await shot(w, '44-settings-translate');
+    }
     // ---- settings: the new shield switches
     w.addTab('savanna://settings/'); await loaded(w.active.view.webContents); await wait(900);
     await w.active.view.webContents.executeJavaScript("document.getElementById('privacy').scrollIntoView()");

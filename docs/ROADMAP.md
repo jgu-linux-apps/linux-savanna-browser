@@ -66,6 +66,12 @@ Wzorem jest układ, zachowanie i funkcje Safari. Nazwa, ikona i grafiki są wła
   na żądanie metodą k-anonimowości), kody jednorazowe 2FA (TOTP) przy koncie i w polach kodu, tarcza: polska lista filtrów, ukrywanie banerów
   ciasteczek, plakietka powiększenia w pasku adresu, ostrzeżenie przed stronami z list phishingu (CERT Polska, phishing-filter), „Wyślij na iPhone'a” (kod QR adresu strony).
 
+- 0.6.5/0.6.6-beta: tłumacz jak w Safari/Chrome: „Przetłumacz zaznaczenie” w menu kontekstowym (okienko z Kopiuj / Zamień na stronie),
+  tłumaczenie całej strony (ikona w pasku adresu, ⋯ → „Przetłumacz stronę…”, „Pokaż oryginał”), wykrywanie języka strony,
+  „zawsze tłumacz ten język” / „nigdy na tej stronie”. Domyślnie lokalnie (Bergamot + modele Firefox Translations, pobierane
+  na żądanie, sprawdzane SHA-256), opcjonalnie Google, DeepL (własny klucz w pęku kluczy) albo LibreTranslate.
+  DNS: wbudowany resolver Chromium (jak w Chrome/Brave) i jedno ciche ponowienie przy ERR_NAME_NOT_RESOLVED.
+
 ## 0.6.x – codzienna wygoda (następne, proponowane)
 1. ~~Lista pobranych, okienko przy ☆, pasek stanu linku, „Wycisz inne karty”, ukrywanie elementów, polska lista, banery ciasteczek, phishing~~ (0.6.4).
 2. Czytnik (Reader) w stylu Safari; obraz w obrazie dla filmów (przycisk przy filmie).

@@ -2,7 +2,7 @@
 
 A Safari-style, privacy-first web browser for Ubuntu GNOME, part of the JGu Linux Apps series.
 
-> **Beta.** 0.6.4-beta is the current release (0.6.0-beta was the first public one). It is used daily, but expect rough edges.
+> **Beta.** 0.6.6-beta is the current release (0.6.0-beta was the first public one). It is used daily, but expect rough edges.
 > Bug reports are welcome in [Issues](https://github.com/jgu-linux-apps/linux-savanna-browser/issues).
 
 ## Features
@@ -15,6 +15,12 @@ A Safari-style, privacy-first web browser for Ubuntu GNOME, part of the JGu Linu
 - Zoom badge in the address field (for example `125%`) whenever a page is not at 100%; click it to reset.
 - **Hide items on a page** (like Safari's Distraction Control): ⋯ → Hide items on this page…, remembered per site.
 - Mute other tabs from the tab menu. **Send to iPhone**: a QR code of the page for the iPhone camera.
+- **Translator** (like Safari and Chrome): right-click selected text → Translate selection (the result in a popover,
+  with Copy and Replace on page), or translate the whole page from the address-bar icon or ⋯ → Translate page, with
+  Show original. Pages in other languages are detected; “always translate this language” and “never on this site”.
+  By default it runs **on your computer** with Mozilla's Firefox Translations models (Bergamot, about 35 MB per
+  language direction, downloaded on first use), so the text never leaves Savanna. Google Translate, DeepL (your API
+  key) or a LibreTranslate server can be chosen instead in Settings → Translation.
 
 **Engine and media**
 - Chromium engine (Electron, castLabs build) with **Widevine DRM**, so Netflix, Spotify, Apple Music and other
@@ -69,7 +75,7 @@ Requires Ubuntu with GNOME on amd64 (developed on Ubuntu 26.10).
 Download the `.deb` from [Releases](https://github.com/jgu-linux-apps/linux-savanna-browser/releases/latest), then:
 
 ```bash
-sudo apt install ./linux-savanna-browser_0.6.4-beta_amd64.deb
+sudo apt install ./linux-savanna-browser_0.6.6-beta_amd64.deb
 ```
 
 To make it the default browser, pick Linux Savanna Browser for Web in GNOME Settings → Apps → Default Apps.
@@ -107,4 +113,4 @@ The plan for the next versions (in Polish) is in [docs/ROADMAP.md](docs/ROADMAP.
 ## License
 
 Freeware by JGu, see [LICENSE](LICENSE). Bundled components keep their own licenses (Chromium/Electron: BSD/MIT,
-Ghostery adblocker: MPL-2.0, Dark Reader: MIT).
+Ghostery adblocker: MPL-2.0, Dark Reader: MIT, Bergamot translator and the Firefox Translations models: MPL-2.0).

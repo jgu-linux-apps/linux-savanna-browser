@@ -22,7 +22,7 @@ B=$ROOT/build/${P}_${V}_amd64
 rm -rf "$ROOT/build" && mkdir -p "$B"/DEBIAN "$B/opt/$P/resources/app" "$B"/usr/bin "$B"/usr/share/applications "$B"/etc/apparmor.d "$B/usr/share/doc/$P" "$B/usr/lib/$P" "$B"/etc/xdg/autostart
 rsync -a --exclude resources/app --exclude resources/default_app.asar "$RT/" "$B/opt/$P/"
 mv "$B/opt/$P/electron" "$B/opt/$P/$P"
-cp -a "$SRC"/{package.json,main.js,store.js,settings.js,i18n.js,shield.js,shieldSafe.js,dockEntry.js,bookmarks.js,importers.js,updater.js,passwords.js,pwimport.js,safariExport.js,zip.js,icloud.js,icloud_drive.py,keyring.js,keyring_store.py,profile.js,cards.js,keyring_lookup.py,pagePreload.js,uiPreload.js,pwtools.js,qr.js,ui,pages} "$B/opt/$P/resources/app/"
+cp -a "$SRC"/{package.json,main.js,store.js,settings.js,i18n.js,shield.js,shieldSafe.js,dockEntry.js,bookmarks.js,importers.js,updater.js,passwords.js,pwimport.js,safariExport.js,zip.js,icloud.js,icloud_drive.py,keyring.js,keyring_store.py,profile.js,cards.js,keyring_lookup.py,pagePreload.js,uiPreload.js,pwtools.js,qr.js,translate.js,vendor,ui,pages} "$B/opt/$P/resources/app/"
 # every local module the app requires must be in the package (0.6.1-beta shipped without two of them)
 for m in $(grep -ho "require('\./[A-Za-z_]*')" "$SRC"/*.js | sed "s/.*\.\/\(.*\)')/\1/" | sort -u); do
   [ -e "$B/opt/$P/resources/app/$m.js" ] || { echo "missing in package: $m.js - add it to the cp list"; exit 1; }

@@ -19,3 +19,9 @@
 #p-off[hidden], #p-on[hidden], #r-unlock[hidden], #r-choose[hidden] { display: none; }
 .setting .btns { display: flex; gap: 8px; flex: none; }
 #dldir .hint { word-break: break-all; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; max-width: 60%; }
+.chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px 3px 10px; border-radius: 999px; background: var(--hover); font-size: 12.5px; }
+.chip button { width: 20px; height: 20px; border-radius: 50%; color: var(--fg2); }
+.chip button:hover { background: var(--accent-soft); color: var(--fg); }
+.keyrow { display: flex; gap: 8px; align-items: center; flex: none; }
+.keyrow input { width: 240px; }

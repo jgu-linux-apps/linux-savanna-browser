@@ -331,6 +331,53 @@ Object.assign(PL, {
   sendIphoneLong: 'Ten adres jest za długi na kod QR. Skopiuj go zamiast tego.',
 });
 
+Object.assign(EN, {
+  trSelection: 'Translate selection', trPage: 'Translate page…', trShowOriginal: 'Show original', trTip: 'Translate this page',
+  trPopTitle: 'Translate this page?', trPopDone: 'Page translated', trPopWorking: 'Translating…', trPopError: 'Translation failed',
+  trProgress: 'Translated %d of %d parts', trDownloading: 'Downloading the %s language model: %s of %s MB',
+  trTranslate: 'Translate', trAlways: 'Always translate %s', trNever: 'Never offer on this site', trFrom: 'From', trTo: 'To',
+  trCopy: 'Copy', trCopied: 'Copied', trReplace: 'Replace on page', trReplaced: 'Replaced', trSelTitle: 'Translation', trDetected: 'detected',
+  trChooseLang: 'Choose the page language',
+  trErrKey: 'The online translator is not set up (API key or server address). See Settings → Translation.',
+  trErrPair: 'There is no translation model for these languages.', trErrNet: 'No connection: the language model or the translation could not be downloaded.',
+  trErrOther: 'Translation failed: %s', trErrServer: 'The translation server refused the request (HTTP %s).',
+  trEngine_local: 'Translated on this computer: the text never leaves Savanna.',
+  trEngine_google: 'Google Translate: the text is sent to Google.',
+  trEngine_deepl: 'DeepL: the text is sent to DeepL with your API key.',
+  trEngine_libre: 'LibreTranslate: the text is sent to your LibreTranslate server.',
+  setTranslate: 'Translation', setTrTo: 'Translate into', setTrAuto: 'Interface language (%s)', setTrEngine: 'Translator',
+  setTrEngLocal: 'On this computer (Bergamot, offline)', setTrEngGoogle: 'Google Translate (online)', setTrEngDeepl: 'DeepL (online, your API key)', setTrEngLibre: 'LibreTranslate (online, your server)',
+  setTrEngHint: 'On this computer: Mozilla’s Firefox Translations models (about 35 MB per language direction, downloaded on first use). Online translators get the text you translate.',
+  setTrOffer: 'Offer to translate pages in other languages', setTrOfferHint: 'An icon appears in the address bar; the translation starts only when you ask.',
+  setTrAlways: 'Always translated languages', setTrNever: 'Sites never offered a translation', setTrNone: 'None',
+  setTrModels: 'Downloaded language models', setTrModelsNone: 'No models yet: they are downloaded the first time you translate.', setTrRemove: 'Remove',
+  setTrDeeplKey: 'DeepL API key', setTrLibreUrl: 'LibreTranslate server address', setTrLibreKey: 'LibreTranslate API key (optional)',
+  setTrSave: 'Save', setTrKeySet: 'Saved in the GNOME keyring.', setTrKeyNone: 'Not set.',
+});
+Object.assign(PL, {
+  trSelection: 'Przetłumacz zaznaczenie', trPage: 'Przetłumacz stronę…', trShowOriginal: 'Pokaż oryginał', trTip: 'Przetłumacz tę stronę',
+  trPopTitle: 'Przetłumaczyć tę stronę?', trPopDone: 'Strona przetłumaczona', trPopWorking: 'Tłumaczenie…', trPopError: 'Nie udało się przetłumaczyć',
+  trProgress: 'Przetłumaczono %d z %d fragmentów', trDownloading: 'Pobieranie modelu językowego %s: %s z %s MB',
+  trTranslate: 'Przetłumacz', trAlways: 'Zawsze tłumacz: %s', trNever: 'Nigdy nie proponuj na tej stronie', trFrom: 'Z', trTo: 'Na',
+  trCopy: 'Kopiuj', trCopied: 'Skopiowano', trReplace: 'Zamień na stronie', trReplaced: 'Zamieniono', trSelTitle: 'Tłumaczenie', trDetected: 'wykryto',
+  trChooseLang: 'Wybierz język strony',
+  trErrKey: 'Tłumacz online nie jest skonfigurowany (klucz API albo adres serwera). Zobacz Ustawienia → Tłumaczenie.',
+  trErrPair: 'Brak modelu tłumaczenia dla tych języków.', trErrNet: 'Brak połączenia: nie udało się pobrać modelu językowego ani tłumaczenia.',
+  trErrOther: 'Nie udało się przetłumaczyć: %s', trErrServer: 'Serwer tłumaczeń odrzucił żądanie (HTTP %s).',
+  trEngine_local: 'Tłumaczenie na tym komputerze: tekst nie opuszcza Savanny.',
+  trEngine_google: 'Google Tłumacz: tekst jest wysyłany do Google.',
+  trEngine_deepl: 'DeepL: tekst jest wysyłany do DeepL z Twoim kluczem API.',
+  trEngine_libre: 'LibreTranslate: tekst jest wysyłany na Twój serwer LibreTranslate.',
+  setTranslate: 'Tłumaczenie', setTrTo: 'Tłumacz na', setTrAuto: 'Język interfejsu (%s)', setTrEngine: 'Tłumacz',
+  setTrEngLocal: 'Na tym komputerze (Bergamot, offline)', setTrEngGoogle: 'Google Tłumacz (online)', setTrEngDeepl: 'DeepL (online, Twój klucz API)', setTrEngLibre: 'LibreTranslate (online, Twój serwer)',
+  setTrEngHint: 'Na tym komputerze: modele Firefox Translations od Mozilli (ok. 35 MB na kierunek tłumaczenia, pobierane przy pierwszym użyciu). Tłumacze online dostają tłumaczony tekst.',
+  setTrOffer: 'Proponuj tłumaczenie stron w innych językach', setTrOfferHint: 'W pasku adresu pojawia się ikona; tłumaczenie zaczyna się dopiero, gdy o nie poprosisz.',
+  setTrAlways: 'Zawsze tłumaczone języki', setTrNever: 'Strony bez propozycji tłumaczenia', setTrNone: 'Brak',
+  setTrModels: 'Pobrane modele językowe', setTrModelsNone: 'Jeszcze żadnych: pobierają się przy pierwszym tłumaczeniu.', setTrRemove: 'Usuń',
+  setTrDeeplKey: 'Klucz API DeepL', setTrLibreUrl: 'Adres serwera LibreTranslate', setTrLibreKey: 'Klucz API LibreTranslate (opcjonalny)',
+  setTrSave: 'Zapisz', setTrKeySet: 'Zapisany w pęku kluczy GNOME.', setTrKeyNone: 'Nie ustawiono.',
+});
+
 let lang = 'en';
 function setLanguage(pref, locale) {
   const sys = String(locale || '').toLowerCase().startsWith('pl') ? 'pl' : 'en';

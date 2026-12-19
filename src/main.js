@@ -29,6 +29,7 @@ const icloud = require('./icloud');
 const profile = require('./profile');
 const keyring = require('./keyring');
 const pwtools = require('./pwtools');
+const translator = require('./translate');
 
 const NEWTAB = 'savanna://newtab/';
 const PAGES = ['newtab', 'history', 'downloads', 'phishing', 'bookmarks', 'settings', 'passwords', 'cards', 'iphone', 'https-error', 'error'];
@@ -636,6 +637,7 @@ class Win {
         shield: info ? { count: info.count, on: info.enabled && info.available && !info.siteAllowed && info.applicable } : null,
         bar: settings.bookmarksBar ? bookmarks.get().bar.children.map(slimNode) : null,
         zoom: a ? Math.round(wc.getZoomFactor() * 100) : 100,
+        translate: a ? trBadge(a) : null,
       });
       this.base.setTitle(a ? `${a.title || t('newTab')} — Savanna` : 'Savanna');
     });
@@ -705,7 +707,7 @@ function wireTab(tab) {
     w.focusAddress(true);
   };
   wc.on('dom-ready', refocus);
-  wc.on('did-finish-load', () => { refocus(); setTimeout(refocus, 150); tab.wantAddress = false; });
+  wc.on('did-finish-load', () => { refocus(); setTimeout(refocus, 150); tab.wantAddress = false; tab.dnsRetry = null; });
   wc.on('did-stop-loading', () => { tab.loading = false; push(); });
   wc.on('did-start-navigation', (d) => signInUa(wc, d));
   wc.on('did-start-navigation', (d) => {
@@ -739,6 +741,12 @@ function wireTab(tab) {
       return;
     }
     if (!isMain || code === -3) return;   // -3 = aborted (user navigated away)
+    if (code === -105 && tab.dnsRetry !== url) {   // ERR_NAME_NOT_RESOLVED: drop cached failures, retry once quietly
+      tab.dnsRetry = url;
+      wc.session.clearHostResolverCache().catch(() => {}).then(() => setTimeout(() => { if (!wc.isDestroyed()) wc.loadURL(url).catch(() => {}); }, 800));
+      return;
+    }
+    tab.dnsRetry = null;
     const http = shield.wasUpgraded(url);
     tab.errorFor = http || url;
     const page = http ? `savanna://https-error/?u=${encodeURIComponent(http)}` : `savanna://error/?u=${encodeURIComponent(url)}&e=${encodeURIComponent(desc)}`;
@@ -752,7 +760,7 @@ function wireTab(tab) {
   wc.on('before-input-event', (e, input) => handleKeys(e, input, win()));
   wc.on('context-menu', (_e, p) => contextMenu(tab, p));
   wc.on('update-target-url', (_e, url) => { const w = win(); if (w && w.active === tab) w.showStatus(url); });
-  wc.on('did-start-navigation', (d) => { if (d.isMainFrame && !d.isSameDocument) { const w = win(); if (w && w.active === tab) w.hideStatus(); stopPick(tab); } });
+  wc.on('did-start-navigation', (d) => { if (d.isMainFrame && !d.isSameDocument) { const w = win(); if (w && w.active === tab) w.hideStatus(); stopPick(tab); trReset(tab); } });
   wc.on('zoom-changed', (_e, dir) => zoom(tab, dir === 'in' ? 1 : -1));
 
   wc.on('will-navigate', (e, url) => {
@@ -889,6 +897,7 @@ function contextMenu(tab, p, wcOverride) {
     const sel = p.selectionText.trim();
     items.push({ label: t('copy'), role: 'copy' });
     items.push({ label: t('searchFor', sel.length > 30 ? sel.slice(0, 30) + '…' : sel), click: () => w.addTab(SEARCH[settings.search].url.replace('%s', encodeURIComponent(sel))) });
+    if (tab && w) items.push({ label: t('trSelection'), click: () => translateSelection(w, tab, sel, p) });
     sep();
   }
   if (!items.length && tab) {
@@ -1049,6 +1058,9 @@ function mainMenu(w, x, y) {
     { label: `${t('zoomIn')}`, accelerator: 'Ctrl+=', enabled: !!tab, click: () => zoom(tab, 1) },
     { label: t('find'), accelerator: 'Ctrl+F', click: () => w.ui('find') },
     ...(tab && /^https?:/.test(wc.getURL()) ? [{ label: t('sendIphone'), click: () => sendToPhone(w) }] : []),
+    ...(tab && /^https?:/.test(wc.getURL()) ? [tab.tr && (tab.tr.state === 'done' || tab.tr.state === 'working')
+      ? { label: t('trShowOriginal'), click: () => trOriginal(tab) }
+      : { label: t('trPage'), click: () => trFromMenu(w, tab) }] : []),
     ...(tab && /^https?:/.test(wc.getURL()) ? [{ label: t('darkThisSite'), type: 'checkbox', checked: darkFor(shield.site(shield.hostOf(wc.getURL()))), click: () => toggleDarkForSite(w) }] : []),
     ...(tab && /^https?:/.test(wc.getURL()) ? [
       { label: t('hideItems'), click: () => startPick(tab) },
@@ -1075,7 +1087,180 @@ function sendToPhone(w) {
   w.focusChrome();
   w.ui('qrPop', { url, title: tab.title || '', img: svg ? 'data:image/svg+xml;base64,' + Buffer.from(svg).toString('base64') : null });
 }
-ipcMain.on('ui:copyText', (_e, text) => { if (typeof text === 'string' && text.length < 5000) clipboard.writeText(text); });
+ipcMain.on('ui:copyText', (_e, text) => { if (typeof text === 'string' && text.length < 50000) clipboard.writeText(text); });
+
+// ---------------------------------------------------------------- translator
+// tab.tr: { lang (detected page language), state: '' | 'working' | 'done' | 'original' | 'error', from, to, done, total, error, dl }
+// The page reports its language (page:trLang); main offers the address-bar icon, translates the page's snippets
+// (page:trRun) and keeps the popover informed. tab.trKeep carries "keep translating" to the next pages of the tab.
+const trSite = (tab) => shield.site(shield.hostOf(liveWc(tab) ? liveWc(tab).getURL() : ''));
+function trReset(tab) {
+  tab.tr = { lang: '', state: '' };
+  pushTr(tab);
+}
+function pushTr(tab) {
+  const w = tab.win;
+  if (w && w.active === tab) { w.pushState(); if (w.trPopOpen) w.ui('trPopState', trPopState(tab)); }
+}
+// what the address-bar icon shows: null (hidden), 'offer', 'working', 'done'
+function trBadge(tab) {
+  const tr = tab.tr;
+  if (!tr) return null;
+  if (tr.state === 'working' || tr.state === 'done' || tr.state === 'error') return tr.state;
+  if (tr.offer) return 'offer';
+  return null;
+}
+ipcMain.on('page:trLang', async (e, d) => {
+  const tab = tabOf(e.sender);
+  if (!tab || e.senderFrame !== e.sender.mainFrame || !d) return;
+  const lang = translator.detect(d.sample) || translator.baseLang(d.lang);
+  if (!tab.tr) tab.tr = { lang: '', state: '' };
+  if (tab.tr.state === 'working' || tab.tr.state === 'done') return;
+  tab.tr.lang = lang;
+  const to = translator.targetLang();
+  const site = trSite(tab);
+  const never = settings.translateNever.includes(site);
+  const ok = !!lang && lang !== to && !d.optOut && await translator.supports(lang, to);
+  tab.tr.offer = ok && settings.translateOffer && !never;
+  if (ok && !never && (settings.translateAlways.includes(lang) || (tab.trKeep && tab.trKeep.from === lang))) translatePage(tab, lang, to);
+  pushTr(tab);
+});
+function translatePage(tab, from, to) {
+  const wc = liveWc(tab); if (!wc) return;
+  tab.tr = Object.assign(tab.tr || {}, { state: 'working', from, to, done: 0, total: 0, error: '', dl: null });
+  tab.trKeep = { from, to };
+  try { wc.mainFrame.send('savanna:trPage'); } catch {}
+  pushTr(tab);
+}
+function trOriginal(tab) {
+  const wc = liveWc(tab); if (!wc) return;
+  tab.trKeep = null;
+  try { wc.mainFrame.send('savanna:trOriginal'); } catch {}
+  if (tab.tr) tab.tr.state = 'original';
+  pushTr(tab);
+}
+// ⋯ → Translate page: right away when the language is known, otherwise the popover asks for it
+function trFromMenu(w, tab) {
+  const tr = tab.tr || {};
+  const to = translator.targetLang();
+  if (tr.lang && tr.lang !== to) return translatePage(tab, tr.lang, to);
+  openTrPop(w);
+}
+let trDlPush = 0;
+ipcMain.handle('page:trRun', async (e, texts) => {
+  const tab = tabOf(e.sender);
+  if (!tab || e.senderFrame !== e.sender.mainFrame || !tab.tr || !tab.tr.to || !Array.isArray(texts)) throw new Error('not translating');
+  if (!['working', 'done'].includes(tab.tr.state)) throw new Error('not translating');
+  const list = texts.slice(0, 200).map((x) => String(x).slice(0, 20000));
+  return translator.translate(list, { from: tab.tr.from, to: tab.tr.to, html: true, onProgress: (p) => {
+    tab.tr.dl = p;
+    if (Date.now() - trDlPush > 250 || p.got >= p.total) { trDlPush = Date.now(); pushTr(tab); }
+  } }).finally(() => { if (tab.tr && tab.tr.dl) { tab.tr.dl = null; pushTr(tab); } });
+});
+ipcMain.on('page:trState', (e, d) => {
+  const tab = tabOf(e.sender);
+  if (!tab || e.senderFrame !== e.sender.mainFrame || !tab.tr || !d) return;
+  if (d.state === 'working') { if (tab.tr.state !== 'working' && tab.tr.state !== 'done') return; Object.assign(tab.tr, { done: d.done | 0, total: d.total | 0 }); if (tab.tr.state === 'done') return; }
+  else if (d.state === 'done') Object.assign(tab.tr, { state: 'done', done: d.done | 0, total: d.total | 0 });
+  else if (d.state === 'error') Object.assign(tab.tr, { state: 'error', error: trError(String(d.error || '')) });
+  else if (d.state === 'original') tab.tr.state = 'original';
+  pushTr(tab);
+});
+function trError(msg) {
+  console.warn('[translate]', msg);
+  if (/no DeepL key|wrong key|no LibreTranslate/.test(msg)) return t('trErrKey');
+  if (/unsupported pair/.test(msg)) return t('trErrPair');
+  const http = /HTTP (\d{3})/.exec(msg);
+  if (http) return t('trErrServer', http[1]);
+  if (/registry|download|fetch|net::|ENOTFOUND|network/i.test(msg)) return t('trErrNet');
+  return t('trErrOther', msg.slice(0, 120));
+}
+function trEngineNote() {
+  const e = translator.engine();
+  return { engine: e, online: e !== 'local', note: t('trEngine_' + e) };
+}
+function trPopState(tab) {
+  const tr = tab.tr || {};
+  return { lang: tr.lang || '', from: tr.from || tr.lang || '', to: tr.to || translator.targetLang(), state: tr.state || '', done: tr.done || 0, total: tr.total || 0,
+    error: tr.error || '', dl: tr.dl || null, always: !!tr.lang && settings.translateAlways.includes(tr.lang),
+    never: settings.translateNever.includes(trSite(tab)), site: trSite(tab), ...trEngineNote() };
+}
+async function openTrPop(w) {
+  const tab = w.active;
+  if (!tab || !/^https?:/.test(displayUrl(tab))) return;
+  const langs = await translator.languages();
+  w.trPopOpen = true;
+  w.focusChrome();
+  w.ui('trPop', Object.assign(trPopState(tab), { langs, names: Object.fromEntries(langs.map((l) => [l.code, l.name])) }));
+}
+ipcMain.on('ui:trPopOpen', (e) => { const w = W(e); if (w) openTrPop(w); });
+ipcMain.on('ui:trPopClosed', (e) => { const w = W(e); if (w) { w.trPopOpen = false; if (AWC(w)) AWC(w).focus(); } });
+ipcMain.on('ui:trPopAction', (e, what, a, b) => {
+  const w = W(e); const tab = w && w.active; if (!tab) return;
+  if (what === 'translate' && /^[a-z]{2,3}$/.test(a) && /^[a-z]{2,3}$/.test(b)) { if (!tab.tr) tab.tr = { lang: a, state: '' }; translatePage(tab, a, b); }
+  else if (what === 'original') trOriginal(tab);
+  else if (what === 'always' && tab.tr && tab.tr.lang) {
+    const set = new Set(settings.translateAlways); if (a) set.add(tab.tr.lang); else set.delete(tab.tr.lang);
+    setSettings({ translateAlways: [...set] });
+    if (a && tab.tr.state !== 'working' && tab.tr.state !== 'done') translatePage(tab, tab.tr.lang, translator.targetLang());
+  } else if (what === 'never') {
+    const site = trSite(tab); if (!site) return;
+    const set = new Set(settings.translateNever); if (a) set.add(site); else set.delete(site);
+    setSettings({ translateNever: [...set] });
+    if (tab.tr) tab.tr.offer = !a && tab.tr.lang && tab.tr.lang !== translator.targetLang() && settings.translateOffer;
+    if (a && tab.tr && (tab.tr.state === 'working' || tab.tr.state === 'done')) trOriginal(tab);
+  }
+  pushTr(tab);
+});
+
+// selected text: the result in a popover next to the selection, with Copy and Replace on the page
+let trSelSeq = 0;
+async function translateSelection(w, tab, text, p) {
+  text = String(text || '').trim().slice(0, 5000);
+  if (!text) return;
+  const seq = ++trSelSeq;
+  const to = translator.targetLang();
+  let from = translator.detect(text) || (tab.tr && tab.tr.lang) || '';
+  const langs = await translator.languages();
+  w.trSel = { seq, text, frame: p.frame || null, wc: liveWc(tab) };
+  w.focusChrome();
+  w.ui('trSel', { seq, x: Math.round(p.x), y: Math.round(p.y + (w.htmlFs ? 0 : w.chromeH)), src: text, from, to, langs,
+    names: Object.fromEntries(langs.map((l) => [l.code, l.name])), ...trEngineNote() });
+  runSelection(w, seq, from || 'en', from === to ? (to === 'en' ? 'pl' : 'en') : to);
+}
+async function runSelection(w, seq, from, to) {
+  const req = w.trSel;
+  if (!req || req.seq !== seq) return;
+  w.ui('trSelBusy', { seq, from, to });
+  try {
+    const [out] = await translator.translate([req.text], { from, to, onProgress: (p) => { if (w.trSel && w.trSel.seq === seq) w.ui('trSelProg', { seq, ...p }); } });
+    if (w.trSel && w.trSel.seq === seq) { req.result = out; w.ui('trSelDone', { seq, text: out, from, to }); }
+  } catch (err) {
+    if (w.trSel && w.trSel.seq === seq) w.ui('trSelDone', { seq, error: trError(String(err && err.message || err)), from, to });
+  }
+}
+ipcMain.on('ui:trSelAgain', (e, seq, from, to) => {
+  const w = W(e);
+  if (w && /^[a-z]{2,3}$/.test(from) && /^[a-z]{2,3}$/.test(to)) runSelection(w, seq, from, to);
+});
+ipcMain.on('ui:trSelReplace', (e, seq) => {
+  const w = W(e); const req = w && w.trSel;
+  if (!req || req.seq !== seq || typeof req.result !== 'string') return;
+  const target = req.frame && !req.frame.isDestroyed?.() ? req.frame : req.wc && !req.wc.isDestroyed() ? req.wc.mainFrame : null;
+  try { if (target) target.send('savanna:trReplace', req.result); } catch {}
+});
+ipcMain.on('ui:trSelClosed', (e) => { const w = W(e); if (w) { w.trSel = null; if (AWC(w)) AWC(w).focus(); } });
+
+// settings page: models on disk and the online keys
+page('translate:info', async () => ({ models: translator.installedModels(), langs: await translator.languages(),
+  deeplKey: !!(await keyring.getKey('deepl-key').catch(() => null)), libreKey: !!(await keyring.getKey('libre-key').catch(() => null)) }));
+page('translate:removeModel', (_e, pair) => { translator.removeModel(String(pair)); return translator.installedModels(); });
+page('translate:setKey', async (_e, which, key) => {
+  if (!['deepl-key', 'libre-key'].includes(which)) throw new Error('bad key');
+  key = String(key || '').trim();
+  if (key) await keyring.storeKey(which, key); else await keyring.deleteKey(which).catch(() => {});
+  return true;
+});
 
 // ---------------------------------------------------------------- hide items on a page (Distraction Control)
 const hiddenCount = (url) => (hiddenItems[shield.hostOf(url)] || []).length;
@@ -2212,13 +2397,15 @@ app.on('web-contents-created', (_e, wc) => {
 app.whenReady().then(async () => {
   updateDock(downloadsState());   // registers the dock's right-click menu (Downloads folder) right away
   i18n.setLanguage(settings.language, app.getLocale());
+  translator.init({ dir: path.join(app.getPath('userData'), 'translations'), fetch: (u, o) => net.fetch(u, o), keyring, settings, uiLang: () => i18n.lang(), ua: `linux-savanna-browser/${pkg.version} (+https://github.com/jgu-linux-apps/linux-savanna-browser)`, fixture: process.env.SAVANNA_TRANSLATE_FIXTURE || '' });
   nativeTheme.themeSource = 'system';
   Menu.setApplicationMenu(null);
   syncDockIcon();
-  if (settings.doh !== 'off') {
-    const servers = { cloudflare: 'https://cloudflare-dns.com/dns-query', quad9: 'https://dns.quad9.net/dns-query' };
-    if (servers[settings.doh]) app.configureHostResolver({ secureDnsMode: 'secure', secureDnsServers: [servers[settings.doh]] });
-  }
+  // Chromium's own DNS client (as in Chrome/Brave). Electron's Linux default is getaddrinfo, which kept
+  // failing with ERR_NAME_NOT_RESOLVED after upstream DNS timeouts until the Wi-Fi was reconnected.
+  const servers = { cloudflare: 'https://cloudflare-dns.com/dns-query', quad9: 'https://dns.quad9.net/dns-query' };
+  if (servers[settings.doh]) app.configureHostResolver({ enableBuiltInResolver: true, secureDnsMode: 'secure', secureDnsServers: [servers[settings.doh]] });
+  else app.configureHostResolver({ enableBuiltInResolver: true, secureDnsMode: 'automatic' });
   // Widevine (castLabs Electron): wait for the CDM component before the first page loads
   try {
     const { components } = require('electron');

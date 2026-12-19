@@ -40,6 +40,12 @@ const DEFAULTS = {
   shieldPolish: true,      // Polish filter list (MajkiIT) on top of EasyList/EasyPrivacy
   shieldCookies: true,     // hide cookie banners (EasyList Cookie, uBlock annoyances-cookies, Polish GDPR list)
   phishing: true,          // stop pages on open phishing lists (CERT Polska, phishing-filter)
+  translateTo: 'auto',     // target language; auto = the interface language
+  translateEngine: 'local', // local (Bergamot, offline) | google | deepl | libre
+  translateOffer: true,    // address-bar icon when a page is in another language
+  translateAlways: [],     // languages translated automatically
+  translateNever: [],      // sites never offered a translation
+  libreUrl: '',            // LibreTranslate server (the API key is in the keyring)
 };
 
 const settings = Object.assign({}, DEFAULTS, readJSON('settings.json', {}));
@@ -53,6 +59,8 @@ function set(patch) {
     if (typeof v !== typeof DEFAULTS[k] || Array.isArray(v) !== Array.isArray(DEFAULTS[k])) continue;
     if (k === 'darkMode' && !['system', 'always', 'off'].includes(v)) continue;
     if (k === 'search' && !SEARCH[v]) continue;
+    if (k === 'translateEngine' && !['local', 'google', 'deepl', 'libre'].includes(v)) continue;
+    if (k === 'translateTo' && !/^(auto|[a-z]{2,3})$/.test(v)) continue;
     settings[k] = v;
   }
   saveSoon('settings.json', () => settings);

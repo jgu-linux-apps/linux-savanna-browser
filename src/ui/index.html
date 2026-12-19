@@ -32,6 +32,7 @@
   <symbol id="i-dn" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
   <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M9.5 5v14"/></symbol>
   <symbol id="i-mask" viewBox="0 0 24 24"><path d="M3 9.5c3-1.8 15-1.8 18 0 0 4-2 6.5-4.5 6.5-2 0-3-1.8-4.5-1.8S9.5 16 7.5 16C5 16 3 13.5 3 9.5z"/><circle cx="8" cy="11.3" r="1.2"/><circle cx="16" cy="11.3" r="1.2"/></symbol>
+  <symbol id="i-translate" viewBox="0 0 24 24"><path d="M3.5 6h9M8 4v2M11 6c-.9 3.4-3.2 6-6.5 7.5"/><path d="M6.5 9c1.1 1.9 2.7 3.3 4.6 4.2"/><path d="M12.5 20.5l4.25-9.5 4.25 9.5M14.2 17h5.1"/></symbol>
 </svg>
 
 <div id="bars">
@@ -51,6 +52,7 @@
         <div id="display"></div>
         <button id="pillaud" class="pillbtn" hidden><svg><use href="#i-speaker"/></svg></button>
         <button id="zoomind" class="pillbtn" hidden></button>
+        <button id="trbtn" class="pillbtn" data-tip="trTip" hidden><svg><use href="#i-translate"/></svg></button>
         <button id="star" class="pillbtn" data-tip="addBookmark"><svg><use href="#i-star"/></svg></button>
         <button id="reload" class="pillbtn" data-tip="reload"><svg><use href="#i-reload"/></svg></button>
         <div id="progress"></div>
@@ -88,6 +90,15 @@
   <div class="pwa"><button id="bmpremove" class="pbtn link"></button><button id="bmpdone" class="pbtn primary"></button></div></div>
 <div id="qrpop" class="pop" hidden><b id="qrtitle"></b><div id="qrbox"><img id="qrimg" alt=""></div><div id="qrurl"></div><div id="qrhint"></div>
   <div class="pwa"><button id="qrcopy" class="pbtn link"></button><button id="qrdone" class="pbtn primary"></button></div></div>
+<div id="trpop" class="pop" hidden><div class="pwh"><span class="pwk"><svg><use href="#i-translate"/></svg></span><div><b id="trptitle"></b><div id="trpnote" class="pwu"></div></div></div>
+  <div class="trrow"><select id="trpfrom"></select><span class="trarrow">→</span><select id="trpto"></select></div>
+  <div id="trpstatus" class="trstatus"></div><div id="trpbar" class="trbar" hidden><i></i></div>
+  <label class="trchk" id="trpalwaysrow"><input type="checkbox" id="trpalways"><span id="trpalwaysl"></span></label>
+  <label class="trchk"><input type="checkbox" id="trpnever"><span id="trpneverl"></span></label>
+  <div class="pwa"><button id="trporig" class="pbtn link"></button><button id="trpgo" class="pbtn primary"></button></div></div>
+<div id="trsel" class="pop" hidden><div class="trrow"><span class="pwk"><svg><use href="#i-translate"/></svg></span><select id="trsfrom"></select><span class="trarrow">→</span><select id="trsto"></select></div>
+  <div id="trssrc"></div><div id="trsout"></div><div id="trsbar" class="trbar" hidden><i></i></div><div id="trsnote" class="trstatus"></div>
+  <div class="pwa"><button id="trscopy" class="pbtn link"></button><button id="trsrepl" class="pbtn"></button><button id="trsdone" class="pbtn primary"></button></div></div>
 <div id="namepop" class="pop" hidden><b id="nametitle"></b><input id="nameinput" spellcheck="false"><div class="pwa"><button id="namecancel" class="pbtn"></button><button id="nameok" class="pbtn primary"></button></div></div>
 
 <script src="app.js"></script>

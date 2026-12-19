@@ -258,3 +258,36 @@ body.private .pop { --fg: #17122e; --fg2: rgba(23, 18, 46, .80); --fg3: rgba(23,
 #qrurl { font-size: 12.5px; color: var(--fg2); word-break: break-all; max-height: 3.2em; overflow: hidden; }
 #qrhint { font-size: 12.5px; color: var(--fg); }
 #qrpop .pwa { align-self: stretch; margin-top: 6px; }
+
+/* ---- translator: address-bar icon, page popover, selection popover ---- */
+#trbtn.offer { color: var(--fg2); }
+#trbtn.working, #trbtn.done { color: var(--accent); }
+#trbtn.working svg { animation: trpulse 1.1s ease-in-out infinite; }
+#trbtn.error { color: var(--danger); }
+#pill.focus #trbtn { display: none; }
+@keyframes trpulse { 50% { opacity: .35; } }
+#trpop { width: 360px; padding: 16px; display: flex; flex-direction: column; gap: 8px; }
+#trpop .pwk svg, #trsel .pwk svg { width: 19px; height: 19px; color: var(--accent); }
+#trpnote.online, #trsnote.online { color: #a35a07; }
+@media (prefers-color-scheme: dark) { #trpnote.online, #trsnote.online { color: var(--warn); } }
+.trrow { display: flex; align-items: center; gap: 8px; }
+.trrow select { flex: 1; min-width: 0; height: 32px; border-radius: 8px; border: 0; outline: 0; background: var(--pill); box-shadow: 0 0 0 1px var(--line); color: var(--fg); padding: 0 6px; font: inherit; font-size: 13.5px; }
+.trrow select:focus { box-shadow: 0 0 0 2px var(--accent); }
+.trrow select option { background: var(--pop); color: var(--fg); }
+.trarrow { color: var(--fg3); }
+.trstatus { font-size: 12.5px; color: var(--fg2); min-height: 1em; }
+.trstatus.err { color: var(--danger); }
+.trstatus:empty { display: none; }
+.trbar { height: 4px; border-radius: 2px; background: var(--hover); overflow: hidden; }
+.trbar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--accent), var(--accent2)); transition: width .2s; }
+.trchk { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--fg); cursor: pointer; }
+.trchk input { accent-color: var(--accent); margin: 0; }
+#trpop .pwa { margin-top: 6px; }
+#trsel { width: 380px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+#trsel .pwk { width: 30px; height: 30px; }
+#trssrc { font-size: 12.5px; color: var(--fg3); max-height: 4.2em; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; border-left: 2px solid var(--line); padding-left: 8px; }
+#trsout { font-size: 14.5px; line-height: 1.45; color: var(--fg); max-height: 260px; overflow: auto; white-space: pre-wrap; user-select: text; }
+#trsout.busy { color: var(--fg3); }
+#trsout.err { color: var(--danger); font-size: 13px; }
+#trsel .pwa { margin-top: 0; }
+#trpnote { word-break: normal; }

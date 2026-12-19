@@ -1,8 +1,8 @@
 {
   "name": "linux-savanna-browser",
   "productName": "Linux Savanna Browser",
-  "version": "0.6.4-beta",
-  "releaseDate": "2026-12-14",
+  "version": "0.6.6-beta",
+  "releaseDate": "2026-12-19",
   "description": "Minimal, privacy-first web browser for Ubuntu GNOME with a Safari-like interface, tracker blocking and Widevine DRM.",
   "main": "main.js",
   "desktopName": "linux-savanna-browser.desktop",

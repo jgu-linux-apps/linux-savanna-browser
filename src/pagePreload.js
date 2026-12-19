@@ -731,3 +731,251 @@ if (/^https?:$/.test(location.protocol) && window.top === window) {
   }
   ipcRenderer.on('savanna:pick', (_e, on) => setPick(!!on));
 }
+
+// ---------------------------------------------------------------- translator (selection + whole page)
+// Main decides (language, engine, settings); this part reports the page language, replaces a selection with its
+// translation, and translates the page in place: runs of text with their inline elements (links, bold…) are sent as
+// small HTML snippets where each element is only a numbered placeholder. The translation is parsed in an inert
+// <template> and only its text is used: the page's own elements are reused (with their listeners), nothing from the
+// translation is ever inserted as markup. "Show original" puts the original nodes back.
+if (/^https?:$/.test(location.protocol)) {
+  ipcRenderer.on('savanna:trReplace', (_e, text) => {
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount || !String(sel).trim()) return;
+    const r = sel.getRangeAt(0);
+    const node = document.createTextNode(String(text));
+    r.deleteContents(); r.insertNode(node);
+    sel.removeAllRanges();
+    const nr = document.createRange(); nr.selectNode(node); sel.addRange(nr);
+  });
+}
+if (/^https?:$/.test(location.protocol) && window.top === window) {
+  // the page says "do not translate me" (Google's convention, also honoured by Chrome and Firefox)
+  const optedOut = () => document.documentElement.getAttribute('translate') === 'no' || !!document.querySelector('meta[name="google"][content="notranslate"]');
+  let reported = '';
+  const report = () => {
+    if (!document.body) return;
+    let sample = '';
+    try { sample = (document.title + '\n' + document.body.innerText).slice(0, 3000); } catch {}
+    if (sample.replace(/\s+/g, '').length < 40 && reported) return;
+    reported = sample.slice(0, 200);
+    ipcRenderer.send('page:trLang', { lang: document.documentElement.lang || '', sample, optOut: optedOut() });
+  };
+  const later = () => { setTimeout(report, 700); setTimeout(() => { if (!reported || reported.replace(/\s+/g, '').length < 40) report(); }, 3000); };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', later); else later();
+
+  const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'TEXTAREA', 'INPUT', 'SELECT', 'OPTION', 'CODE', 'KBD', 'SAMP', 'VAR', 'SVG', 'MATH', 'CANVAS', 'IFRAME', 'OBJECT', 'EMBED', 'VIDEO', 'AUDIO', 'IMG', 'PICTURE', 'BR', 'WBR', 'HR']);
+  const BOUNDARY = new Set(['PRE', 'SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'TEXTAREA', 'SELECT', 'SVG', 'MATH', 'IFRAME', 'HEAD']);
+  const INLINE = new Set(['A', 'ABBR', 'B', 'BDI', 'BDO', 'CITE', 'DATA', 'DFN', 'EM', 'FONT', 'I', 'LABEL', 'MARK', 'Q', 'S', 'SMALL', 'SPAN', 'STRONG', 'SUB', 'SUP', 'TIME', 'U', 'BIG', 'TT', 'DEL', 'INS']);
+  const noTranslate = (el) => el.getAttribute('translate') === 'no' || el.classList.contains('notranslate') || el.isContentEditable;
+  const atomic = (el) => SKIP.has(el.tagName) || el.namespaceURI !== 'http://www.w3.org/1999/xhtml' || noTranslate(el);
+  const inlineMemo = new WeakMap();
+  function isInline(el) {
+    if (inlineMemo.has(el)) return inlineMemo.get(el);
+    let v = INLINE.has(el.tagName) && !noTranslate(el);
+    if (v) for (const c of el.children) if (!isInline(c) && !atomic(c)) { v = false; break; }
+    inlineMemo.set(el, v);
+    return v;
+  }
+  const letters = /\p{L}/u;
+  const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+  let runs = [];          // { parent, orig: Node[], cur: Node[] | null, map: Element[], html }
+  const saved = new Map(); // element -> its original child nodes (elements whose content was replaced)
+  let gen = 0, active = false, observer = null, origTitle = null, newRuns = [], mutTimer = null;
+  let seen = new WeakSet();   // text nodes that are already part of a run (or written by us)
+
+  function serialize(nodes, map) {
+    let out = '';
+    for (const n of nodes) {
+      if (n.nodeType === 3) out += esc(n.data);
+      else if (n.nodeType === 1) {
+        const id = map.push(n) - 1;
+        if (atomic(n)) n.__trSp = { before: hadSpace(n, 'previousSibling'), after: hadSpace(n, 'nextSibling') };
+        if (n.tagName === 'BR') out += `<br id="s${id}">`;
+        else if (atomic(n)) out += `<span id="s${id}"></span>`;
+        else { const tag = n.tagName === 'A' ? 'a' : n.tagName === 'B' || n.tagName === 'STRONG' ? 'b' : n.tagName === 'I' || n.tagName === 'EM' ? 'i' : 'span'; out += `<${tag} id="s${id}">${serialize(n.childNodes, map)}</${tag}>`; }
+      }
+    }
+    return out;
+  }
+  function textOf(nodes) {
+    let s = '';
+    for (const n of nodes) { if (n.nodeType === 3) s += n.data; else if (n.nodeType === 1 && !atomic(n)) s += textOf(n.childNodes); }
+    return s;
+  }
+  function collect(root, out) {
+    let run = null;
+    const flush = () => {
+      if (run && letters.test(textOf(run.orig))) out.push(run);
+      run = null;
+    };
+    for (const n of Array.from(root.childNodes)) {
+      if (n.nodeType === 3) {
+        if (seen.has(n)) { flush(); continue; }
+        (run = run || { parent: root, orig: [], cur: null, map: [] }).orig.push(n);
+      } else if (n.nodeType === 1) {
+        if (BOUNDARY.has(n.tagName)) { flush(); continue; }
+        if (n.tagName === 'SAVANNA-PICKER') continue;
+        if (isInline(n) || atomic(n)) (run = run || { parent: root, orig: [], cur: null, map: [] }).orig.push(n);
+        else { flush(); if (!noTranslate(n)) collect(n, out); }
+      }
+    }
+    flush();
+  }
+  function markSeen(nodes) { for (const n of nodes) { if (n.nodeType === 3) seen.add(n); else if (n.nodeType === 1) markSeen(n.childNodes); } }
+
+  function apply(run, html) {
+    if (!run.parent.isConnected || !run.orig.every((n) => n.parentNode === run.parent)) return false;
+    const tpl = document.createElement('template');
+    tpl.innerHTML = html;
+    const used = new Set();
+    const build = (src) => {
+      const res = [];
+      for (const c of src.childNodes) {
+        if (c.nodeType === 3) { const t = document.createTextNode(c.data); seen.add(t); res.push(t); continue; }
+        if (c.nodeType !== 1) continue;
+        const m = /^s(\d+)$/.exec(c.id || '');
+        const el = m ? run.map[Number(m[1])] : null;
+        if (el && !used.has(el)) {
+          used.add(el);
+          if (!atomic(el)) { if (!saved.has(el)) saved.set(el, Array.from(el.childNodes)); el.replaceChildren(...build(c)); }
+          res.push(el);
+        } else res.push(...build(c));
+      }
+      return res;
+    };
+    const nodes = build(tpl.content);
+    spaces(nodes);
+    for (const el of used) if (!atomic(el)) spaces(Array.from(el.childNodes));
+    // an element the engine dropped (rare) stays, with its original text, at the end of the run
+    for (const n of run.orig) if (n.nodeType === 1 && !used.has(n)) nodes.push(n);
+    const mark = document.createComment('');
+    run.parent.insertBefore(mark, run.orig[0]);
+    for (const n of run.orig) n.remove();
+    for (const n of nodes) run.parent.insertBefore(n, mark);
+    mark.remove();
+    run.cur = nodes;
+    return true;
+  }
+  // the engine glues untranslated elements (code, icons) to the next word: give them back the spaces they had
+  const hadSpace = (n, side) => { const s = n && n[side]; return !!s && s.nodeType === 3 && (side === 'nextSibling' ? /^\s/.test(s.data) : /\s$/.test(s.data)); };
+  function spaces(list) {
+    list.forEach((n, i) => {
+      if (n.nodeType !== 1 || !atomic(n) || !n.__trSp) return;
+      const prev = list[i - 1], next = list[i + 1];
+      if (n.__trSp.after && next && next.nodeType === 3 && !/^[\s.,;:!?)\]]/.test(next.data)) next.data = ' ' + next.data;
+      if (n.__trSp.before && prev && prev.nodeType === 3 && !/\s$/.test(prev.data)) prev.data += ' ';
+    });
+  }
+  function restore() {
+    if (observer) observer.disconnect();
+    for (const [el, kids] of saved) el.replaceChildren(...kids);
+    saved.clear();
+    for (const run of runs) {
+      if (!run.cur || !run.cur.length || !run.cur[0].parentNode) { run.cur = null; continue; }
+      const parent = run.cur[0].parentNode;
+      const mark = document.createComment('');
+      parent.insertBefore(mark, run.cur[0]);
+      for (const n of run.cur) n.remove();
+      for (const n of run.orig) parent.insertBefore(n, mark);
+      mark.remove();
+      run.cur = null;
+    }
+    if (origTitle != null) { document.title = origTitle; origTitle = null; }
+  }
+
+  // runs in or near the viewport first, then down the page
+  function order(list) {
+    const h = innerHeight;
+    const pos = new Map();
+    for (const r of list) {
+      let y = 1e9;
+      try { const b = r.parent.getBoundingClientRect(); y = b.bottom < 0 ? 5e8 - b.bottom : b.top > h ? b.top - h : -1; } catch {}
+      pos.set(r, y);
+    }
+    return list.sort((a, b) => pos.get(a) - pos.get(b));
+  }
+
+  async function translateRuns(list, g, progress) {
+    let done = 0;
+    for (const r of list) r.html = serialize(r.orig, r.map);
+    for (let i = 0; i < list.length;) {
+      const chunk = [];
+      let len = 0;
+      while (i < list.length && chunk.length < 30 && (len < 2500 || !chunk.length)) { chunk.push(list[i]); len += list[i].html.length; i++; }
+      const out = await ipcRenderer.invoke('page:trRun', chunk.map((r) => r.html));
+      if (g !== gen) return false;
+      if (observer) observer.disconnect();
+      chunk.forEach((r, k) => { if (typeof out[k] === 'string') apply(r, out[k]); });
+      if (observer) watch();
+      done += chunk.length;
+      if (progress) ipcRenderer.send('page:trState', { state: 'working', done, total: list.length });
+    }
+    return true;
+  }
+
+  function watch() {
+    if (!observer) {
+      observer = new MutationObserver((muts) => {
+        for (const m of muts) for (const n of m.addedNodes) {
+          if (n.nodeType === 1 && !BOUNDARY.has(n.tagName) && n.tagName !== 'SAVANNA-PICKER') newRuns.push(n);
+          else if (n.nodeType === 3 && !seen.has(n) && n.parentElement) newRuns.push(n.parentElement);
+        }
+        if (newRuns.length) { clearTimeout(mutTimer); mutTimer = setTimeout(translateAdded, 600); }
+      });
+    }
+    observer.observe(document.body, { childList: true, subtree: true });
+  }
+  async function translateAdded() {
+    const roots = newRuns.splice(0);
+    if (!active) return;
+    const list = [];
+    for (const el of new Set(roots)) {
+      if (!el.isConnected || el.closest('pre,code,textarea,[translate="no"],.notranslate')) continue;
+      collect(el, list);
+    }
+    const fresh = list.filter((r) => r.orig.every((n) => n.nodeType !== 3 || !seen.has(n)));
+    if (!fresh.length) return;
+    for (const r of fresh) markSeen(r.orig);
+    runs.push(...fresh);
+    try { await translateRuns(order(fresh), gen, false); } catch {}
+  }
+
+  async function translatePage() {
+    const g = ++gen;
+    if (active) restore();
+    active = true;
+    runs = []; seen = new WeakSet(); clearTimeout(mutTimer); newRuns = [];
+    collect(document.body, runs);
+    for (const r of runs) markSeen(r.orig);
+    const list = order(runs.slice());
+    ipcRenderer.send('page:trState', { state: 'working', done: 0, total: list.length });
+    try {
+      if (document.title && letters.test(document.title)) {
+        const [t] = await ipcRenderer.invoke('page:trRun', [esc(document.title)]);
+        if (g !== gen) return;
+        const tpl = document.createElement('template'); tpl.innerHTML = t || '';
+        origTitle = document.title;
+        document.title = tpl.content.textContent || origTitle;
+      }
+      watch();
+      if (!(await translateRuns(list, g, true))) return;
+      ipcRenderer.send('page:trState', { state: 'done', done: list.length, total: list.length });
+    } catch (e) {
+      if (g !== gen) return;
+      ipcRenderer.send('page:trState', { state: 'error', error: String(e && e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '') });
+    }
+  }
+  function showOriginal() {
+    gen++;
+    active = false;
+    if (observer) observer.disconnect();
+    clearTimeout(mutTimer); newRuns = [];
+    restore();
+    runs = [];
+    ipcRenderer.send('page:trState', { state: 'original' });
+  }
+  ipcRenderer.on('savanna:trPage', () => { translatePage(); });
+  ipcRenderer.on('savanna:trOriginal', () => showOriginal());
+}

@@ -177,6 +177,10 @@ function renderToolbar() {
   const showZoom = z !== 100 || zi.classList.contains('flash');
   zi.hidden = !showZoom;
   pill.classList.toggle('zoomed', showZoom);
+  const trb = $('trbtn'), trs = state.translate;
+  trb.hidden = !trs;
+  trb.className = 'pillbtn' + (trs ? ' ' + trs : '');
+  trb.title = S.trTip;
   $('star').classList.toggle('on', !!state.bookmarked);
   $('star').title = state.bookmarked ? S.removeBookmark : S.addBookmark;
   const sb = $('shieldbtn');
@@ -718,6 +722,131 @@ ui.on('picker', (p) => {
   $('hidetext').textContent = S.hideHint; $('hidedone').textContent = S.bmDone;
   $('hidecount').textContent = p.count ? fmtS(S.hideCount, p.count) : '';
 });
+
+// ---------- translator: page popover (address-bar icon, ⋯ menu) and selection popover (context menu) ----------
+let trData = null, trCloseOnDone = false;
+const mb = (n) => (n / 1048576).toFixed(n < 10485760 ? 1 : 0);
+function fillLangs(sel, langs, value, empty) {
+  sel.textContent = '';
+  if (empty) { const o = el('option', '', empty); o.value = ''; o.disabled = true; sel.appendChild(o); }
+  for (const l of langs) { const o = el('option', '', l.name); o.value = l.code; sel.appendChild(o); }
+  if (value && !langs.some((l) => l.code === value)) { const o = el('option', '', value); o.value = value; sel.appendChild(o); }
+  sel.value = value || '';
+}
+function trDlText(d, names) {
+  const [a, b] = String(d.pair || '').split('-');
+  return fmtS(S.trDownloading, `${names[a] || a} → ${names[b] || b}`, mb(d.got), mb(d.total));
+}
+function setBar(bar, frac) { bar.hidden = frac == null; if (frac != null) bar.firstChild.style.width = Math.round(Math.max(0.02, Math.min(1, frac)) * 100) + '%'; }
+function renderTrPop() {
+  const d = trData;
+  const busy = d.state === 'working', done = d.state === 'done';
+  $('trptitle').textContent = busy ? S.trPopWorking : done ? S.trPopDone : d.state === 'error' ? S.trPopError : S.trPopTitle;
+  $('trpnote').textContent = d.note; $('trpnote').classList.toggle('online', !!d.online);
+  if (document.activeElement !== $('trpfrom')) $('trpfrom').value = d.from || '';
+  $('trpfrom').disabled = $('trpto').disabled = busy;
+  const st = $('trpstatus');
+  st.classList.toggle('err', d.state === 'error');
+  if (d.dl && busy) { st.textContent = trDlText(d.dl, d.names); setBar($('trpbar'), d.dl.got / (d.dl.total || 1)); }
+  else if (busy) { st.textContent = d.total ? fmtS(S.trProgress, d.done, d.total) : '…'; setBar($('trpbar'), d.total ? d.done / d.total : 0); }
+  else { st.textContent = d.state === 'error' ? d.error : ''; setBar($('trpbar'), null); }
+  $('trpalwaysrow').hidden = !d.lang;
+  $('trpalwaysl').textContent = fmtS(S.trAlways, d.names[d.lang] || d.lang);
+  $('trpalways').checked = !!d.always;
+  $('trpneverl').textContent = S.trNever; $('trpnever').checked = !!d.never;
+  $('trporig').textContent = S.trShowOriginal; $('trporig').hidden = !(busy || done);
+  $('trpgo').textContent = busy || done ? S.bmDone : S.trTranslate;
+  if (done && trCloseOnDone) { trCloseOnDone = false; setTimeout(() => { if (trData && trData.state === 'done') closeTrPop(); }, 900); }
+}
+function openTrPop(d) {
+  closeMenus(false); closeSuggest(); closeShield(); closeDl(); closeTrSel();
+  trData = d; trCloseOnDone = false;
+  fillLangs($('trpfrom'), d.langs, d.from, S.trChooseLang);
+  fillLangs($('trpto'), d.langs, d.to);
+  renderTrPop();
+  const anchor = !$('trbtn').hidden && $('trbtn').offsetParent ? $('trbtn') : $('menu');
+  const r = anchor.getBoundingClientRect();
+  Object.assign($('trpop').style, { left: Math.max(8, Math.min(window.innerWidth - 368, r.right - 360 + 12)) + 'px', top: r.bottom + 10 + 'px' });
+  if ($('trpop').hidden) { $('trpop').hidden = false; overlay(true); }
+}
+function closeTrPop() {
+  if ($('trpop').hidden) return;
+  $('trpop').hidden = true; overlay(false); trData = null;
+  ui.send('trPopClosed');
+}
+$('trbtn').addEventListener('click', () => ui.send('trPopOpen'));
+$('trpgo').addEventListener('click', () => {
+  if (!trData) return;
+  if (trData.state === 'working' || trData.state === 'done') return closeTrPop();
+  const from = $('trpfrom').value, to = $('trpto').value;
+  if (!from) { $('trpfrom').focus(); return; }
+  trCloseOnDone = true;
+  ui.send('trPopAction', 'translate', from, to);
+});
+$('trporig').addEventListener('click', () => { ui.send('trPopAction', 'original'); closeTrPop(); });
+$('trpalways').addEventListener('change', () => { if (trData && $('trpalways').checked) trCloseOnDone = true; ui.send('trPopAction', 'always', $('trpalways').checked); });
+$('trpnever').addEventListener('change', () => ui.send('trPopAction', 'never', $('trpnever').checked));
+$('trpop').addEventListener('keydown', (e) => { if (e.key === 'Escape') closeTrPop(); });
+$('backdrop').addEventListener('mousedown', closeTrPop);
+ui.on('trPop', openTrPop);
+ui.on('trPopState', (d) => { if (trData && !$('trpop').hidden) { Object.assign(trData, d); renderTrPop(); } });
+
+let trSelReq = null;
+function placeTrSel() {
+  const p = $('trsel'), d = trSelReq; if (!d) return;
+  const w = p.offsetWidth, h = p.offsetHeight;
+  let y = d.y + 14;
+  if (y + h > window.innerHeight - 8) y = Math.max(8, d.y - h - 14);
+  Object.assign(p.style, { left: Math.max(8, Math.min(window.innerWidth - w - 8, d.x - 24)) + 'px', top: y + 'px' });
+}
+function trSelButtons(ready) {
+  $('trscopy').textContent = S.trCopy; $('trsrepl').textContent = S.trReplace; $('trsdone').textContent = S.bmDone;
+  $('trscopy').disabled = $('trsrepl').disabled = !ready;
+}
+ui.on('trSel', (d) => {
+  closeMenus(false); closeSuggest(); closeShield(); closeDl(); closeTrPop();
+  trSelReq = d;
+  fillLangs($('trsfrom'), d.langs, d.from || 'en');
+  fillLangs($('trsto'), d.langs, d.to);
+  $('trssrc').textContent = d.src;
+  $('trsout').textContent = '…'; $('trsout').className = 'busy';
+  $('trsnote').textContent = d.note; $('trsnote').className = 'trstatus' + (d.online ? ' online' : '');
+  setBar($('trsbar'), null);
+  trSelButtons(false);
+  if ($('trsel').hidden) { $('trsel').hidden = false; overlay(true); }
+  placeTrSel();
+});
+ui.on('trSelBusy', (d) => {
+  if (!trSelReq || d.seq !== trSelReq.seq) return;
+  $('trsfrom').value = d.from; $('trsto').value = d.to;
+  $('trsout').textContent = '…'; $('trsout').className = 'busy'; trSelButtons(false);
+});
+ui.on('trSelProg', (d) => {
+  if (!trSelReq || d.seq !== trSelReq.seq) return;
+  $('trsout').textContent = trDlText(d, trSelReq.names);
+  setBar($('trsbar'), d.got / (d.total || 1));
+});
+ui.on('trSelDone', (d) => {
+  if (!trSelReq || d.seq !== trSelReq.seq) return;
+  setBar($('trsbar'), null);
+  trSelReq.result = d.error ? null : d.text;
+  $('trsout').textContent = d.error || d.text; $('trsout').className = d.error ? 'err' : '';
+  trSelButtons(!d.error);
+  placeTrSel();
+});
+const trSelAgain = () => { if (trSelReq) ui.send('trSelAgain', trSelReq.seq, $('trsfrom').value, $('trsto').value); };
+$('trsfrom').addEventListener('change', trSelAgain);
+$('trsto').addEventListener('change', trSelAgain);
+$('trscopy').addEventListener('click', () => { if (trSelReq && trSelReq.result != null) { ui.send('copyText', trSelReq.result); $('trscopy').textContent = '✓ ' + S.trCopied; } });
+$('trsrepl').addEventListener('click', () => { if (trSelReq && trSelReq.result != null) { ui.send('trSelReplace', trSelReq.seq); closeTrSel(); } });
+function closeTrSel() {
+  if ($('trsel').hidden) return;
+  $('trsel').hidden = true; overlay(false); trSelReq = null;
+  ui.send('trSelClosed');
+}
+$('trsdone').addEventListener('click', closeTrSel);
+$('trsel').addEventListener('keydown', (e) => { if (e.key === 'Escape') closeTrSel(); });
+$('backdrop').addEventListener('mousedown', closeTrSel);
 
 // ---------- messages from main ----------
 ui.on('askName', askName);

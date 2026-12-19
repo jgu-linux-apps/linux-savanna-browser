@@ -87,12 +87,79 @@ async function render() {
   p.appendChild(toggle('gpc', S.setGpc, S.setGpcHint));
   p.appendChild(select('doh', S.setDoh, [['off', S.setDohOff], ['cloudflare', 'Cloudflare (1.1.1.1)'], ['quad9', 'Quad9 (9.9.9.9)']], S.setDohHint, true));
 
+  await renderTranslate();
+
   const a = await savanna.call('about');
   $('drm').textContent = a.drm ? S.setDrmOk : S.setDrmNo;
   $('drm').className = a.drm ? 'ok' : 'muted';
   cfgVersion = a.version;
   renderUpdate(await savanna.call('update:get'));
   $('ver').textContent = S.setVersion.replace('%s', `${a.version} (${a.date})`).replace('%c', a.chrome);
+}
+
+// ---- translation: target language, engine (+ keys for online engines), always/never lists, downloaded models
+function chips(key, title, list, label) {
+  const r = el('div', 'setting');
+  const txt = el('div', 'txt'); txt.appendChild(el('div', '', title));
+  const box = el('div', 'chips');
+  if (!list.length) box.appendChild(el('span', 'hint', S.setTrNone));
+  for (const v of list) {
+    const c = el('span', 'chip', label(v));
+    const x = el('button', '', '×'); x.title = S.setTrRemove;
+    x.addEventListener('click', () => savanna.call('settings:set', { [key]: cfg.settings[key].filter((y) => y !== v) }));
+    c.appendChild(x); box.appendChild(c);
+  }
+  r.append(txt, box);
+  return r;
+}
+function keyRow(title, which, isSet) {
+  const r = el('div', 'setting');
+  const txt = el('div', 'txt'); txt.appendChild(el('div', '', title));
+  const hint = el('div', 'hint', isSet ? S.setTrKeySet : S.setTrKeyNone); txt.appendChild(hint);
+  const row = el('div', 'keyrow');
+  const inp = el('input'); inp.type = 'password'; inp.autocomplete = 'off'; inp.spellcheck = false;
+  const b = el('button', 'btn', S.setTrSave);
+  b.addEventListener('click', async () => { await savanna.call('translate:setKey', which, inp.value); inp.value = ''; hint.textContent = S.setTrKeySet; });
+  row.append(inp, b);
+  r.append(txt, row);
+  return r;
+}
+async function renderTranslate() {
+  const c = $('trcard');
+  const info = await savanna.call('translate:info');
+  const name = (code) => (info.langs.find((l) => l.code === code) || {}).name || code;
+  c.textContent = '';
+  const ui = cfg.settings.language === 'en' || cfg.settings.language === 'pl' ? cfg.settings.language : (S.hiLocale || 'pl').slice(0, 2);
+  c.appendChild(select('translateTo', S.setTrTo, [['auto', fmt(S.setTrAuto, name(ui))], ...info.langs.map((l) => [l.code, l.name])]));
+  c.appendChild(select('translateEngine', S.setTrEngine, [['local', S.setTrEngLocal], ['google', S.setTrEngGoogle], ['deepl', S.setTrEngDeepl], ['libre', S.setTrEngLibre]], S.setTrEngHint));
+  const eng = cfg.settings.translateEngine;
+  if (eng === 'deepl') c.appendChild(keyRow(S.setTrDeeplKey, 'deepl-key', info.deeplKey));
+  if (eng === 'libre') {
+    const r = el('div', 'setting');
+    const txt = el('div', 'txt'); txt.appendChild(el('div', '', S.setTrLibreUrl));
+    const row = el('div', 'keyrow');
+    const inp = el('input'); inp.value = cfg.settings.libreUrl; inp.placeholder = 'https://libretranslate.example'; inp.spellcheck = false;
+    const b = el('button', 'btn', S.setTrSave);
+    b.addEventListener('click', () => savanna.call('settings:set', { libreUrl: inp.value.trim() }));
+    row.append(inp, b); r.append(txt, row); c.appendChild(r);
+    c.appendChild(keyRow(S.setTrLibreKey, 'libre-key', info.libreKey));
+  }
+  c.appendChild(toggle('translateOffer', S.setTrOffer, S.setTrOfferHint));
+  c.appendChild(chips('translateAlways', S.setTrAlways, cfg.settings.translateAlways, name));
+  c.appendChild(chips('translateNever', S.setTrNever, cfg.settings.translateNever, (x) => x));
+  const m = el('div', 'setting');
+  const mt = el('div', 'txt'); mt.appendChild(el('div', '', S.setTrModels));
+  if (!info.models.length) mt.appendChild(el('div', 'hint', S.setTrModelsNone));
+  const box = el('div', 'chips');
+  for (const x of info.models) {
+    const [a, b] = x.pair.split('-');
+    const chip = el('span', 'chip', `${name(a)} → ${name(b)} · ${Math.round(x.size / 1048576)} MB`);
+    const del = el('button', '', '×'); del.title = S.setTrRemove;
+    del.addEventListener('click', async () => { await savanna.call('translate:removeModel', x.pair); renderTranslate(); });
+    chip.appendChild(del); box.appendChild(chip);
+  }
+  m.append(mt, box);
+  c.appendChild(m);
 }
 
 function renderUpdate(u) {
