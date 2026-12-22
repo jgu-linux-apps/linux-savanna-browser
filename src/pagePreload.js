@@ -198,19 +198,27 @@ if (/^https?:$/.test(location.protocol)) {
     } finally { own.forEach((s) => { s.disabled = false; }); }
     return dark;
   };
+  // the main process keeps transparent frames in step with the page (frameScheme.js)
+  let told = false;
+  const tell = () => {
+    const on = !!(enabled && !native && DR);
+    if (window.top !== window || on === told) return;
+    told = on; ipcRenderer.send('page:darkState', on);
+  };
   const setDark = (on) => {
     enabled = on;
     if (on && !native) {
       antiFlash(true);
-      whenRoot(() => { const d = load(); if (d && enabled && !native) { try { d.enable(THEME); } catch {} } });
+      whenRoot(() => { const d = load(); if (d && enabled && !native) { try { d.enable(THEME); } catch {} } tell(); });
     } else {
-      antiFlash(false);
+      antiFlash(false); unrepair();
       if (DR) try { DR.disable(); } catch {}
+      tell();
     }
   };
   const check = () => {
     if (!enabled || native) return;
-    if (nativelyDark()) { native = true; antiFlash(false); if (DR) try { DR.disable(); } catch {} }
+    if (nativelyDark()) { native = true; antiFlash(false); if (DR) try { DR.disable(); } catch {} tell(); }
     else antiFlash(false);   // Dark Reader has taken over
   };
   // Safety net: when Dark Reader leaves most of the text unreadable (styles it cannot see, e.g. CSS-in-JS added by the
@@ -225,9 +233,10 @@ if (/^https?:$/.test(location.protocol)) {
     return lum(getComputedStyle(document.documentElement).backgroundColor);
   };
   const ratio = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
-  const unreadable = () => {
-    if (!document.body) return false;
-    let n = 0, bad = 0;
+  // every visible text whose colours can be judged: fn(text luminance, background luminance, element)
+  const eachText = (fn) => {
+    if (!document.body) return;
+    let n = 0;
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     for (let t = walker.nextNode(); t && n < 300; t = walker.nextNode()) {
       if (!t.nodeValue.trim()) continue;
@@ -240,20 +249,48 @@ if (/^https?:$/.test(location.protocol)) {
       const fg = lum(cs.color), bg = effBg(el);
       if (fg === null || bg === null) continue;
       n++;
-      if (ratio(fg, bg) < 1.6) bad++;
+      fn(fg, bg, el);
     }
+  };
+  const unreadable = () => {
+    let n = 0, bad = 0;
+    eachText((fg, bg) => { n++; if (ratio(fg, bg) < 1.6) bad++; });
     return n >= 8 && bad / n > 0.5;
+  };
+  // Boxes that stayed white under text Dark Reader has already made light (Onet's consent window): darken just the box.
+  const patched = new Map();   // element -> its own inline background-color [value, priority]
+  const repair = () => {
+    const boxes = new Set();
+    eachText((fg, bg, el) => {
+      if (fg < 0.55 || bg < 0.55 || ratio(fg, bg) >= 1.6) return;
+      for (let e = el; e; e = e.parentElement) if (lum(getComputedStyle(e).backgroundColor) !== null) { boxes.add(e); break; }
+    });
+    for (const e of boxes) {
+      if (!patched.has(e)) patched.set(e, [e.style.getPropertyValue('background-color'), e.style.getPropertyPriority('background-color')]);
+      e.style.setProperty('background-color', '#191b24', 'important');
+    }
+    return boxes.size;
+  };
+  const unrepair = () => {
+    for (const [e, [v, p]] of patched) { if (v) e.style.setProperty('background-color', v, p); else e.style.removeProperty('background-color'); }
+    patched.clear();
+  };
+  const giveUp = () => {
+    if (!enabled || native || !unreadable()) return;
+    native = true; antiFlash(false); unrepair(); if (DR) try { DR.disable(); } catch {} tell();
+    console.warn('[Savanna] dark mode turned off on this page: text was unreadable');
   };
   const guard = () => {
     if (!enabled || native || window.top !== window) return;
     try {
-      if (unreadable()) { native = true; antiFlash(false); if (DR) try { DR.disable(); } catch {} console.warn('[Savanna] dark mode turned off on this page: text was unreadable'); }
+      // a repaired box may fade to its new colour, so judge the page a moment later
+      if (repair()) setTimeout(() => { try { repair(); setTimeout(giveUp, 500); } catch {} }, 500); else giveUp();
     } catch {}
   };
-  window.addEventListener('load', () => { setTimeout(guard, 1500); setTimeout(guard, 5000); });
+  window.addEventListener('load', () => { for (const ms of [1500, 5000]) setTimeout(guard, ms); });
   if (cfg.dark) setDark(true);
   document.addEventListener('DOMContentLoaded', () => { check(); setTimeout(check, 1200); });
-  ipcRenderer.on('savanna:dark', (_e, on) => { native = false; setDark(!!on); if (on) setTimeout(check, 50); });
+  ipcRenderer.on('savanna:dark', (_e, on) => { native = false; setDark(!!on); if (on) { setTimeout(check, 50); setTimeout(guard, 1500); } });
 }
 
 // ---------------------------------------------------------------- passwords: autofill + offer to save

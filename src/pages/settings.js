@@ -58,6 +58,7 @@ async function render() {
   g.appendChild(await downloadDirRow());
   g.appendChild(toggle('downloadAsk', S.setDlAsk));
   g.appendChild(toggle('restoreSession', S.setRestore));
+  g.appendChild(toggle('confirmClose', S.setConfirmClose));
   g.appendChild(toggle('bookmarksBar', S.setBar));
   g.appendChild(toggle('updateCheck', S.setUpdateAuto, S.setUpdateAutoHint));
   g.appendChild(select('language', S.setLanguage, [['auto', S.setLangAuto], ['pl', 'Polski'], ['en', 'English']], null, true));

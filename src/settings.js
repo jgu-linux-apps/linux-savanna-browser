@@ -18,6 +18,7 @@ const DEFAULTS = {
   stripTracking: true,     // remove utm_*, fbclid, gclid ... from URLs
   gpc: true,               // Global Privacy Control signal
   restoreSession: true,
+  confirmClose: true,      // ask before closing a window with more than one tab
   bookmarksBar: true,
   doh: 'off',              // off | cloudflare | quad9
   language: 'auto',        // auto | pl | en

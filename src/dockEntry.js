@@ -251,6 +251,7 @@ function create({ appId, address = process.env.DBUS_SESSION_BUS_ADDRESS, uid = p
     let auth = '';
     s.on('connect', () => s.write('\0AUTH EXTERNAL ' + Buffer.from(String(uid)).toString('hex') + '\r\n'));
     s.on('data', (d) => {
+      if (sock !== s) return;   // closed: late bus traffic must not restart the handshake ("write after end")
       if (ready) return onData(d);
       auth += d.toString('latin1');
       if (!auth.includes('\r\n')) return;

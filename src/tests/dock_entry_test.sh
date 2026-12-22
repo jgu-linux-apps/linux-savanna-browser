@@ -14,6 +14,7 @@ exec dbus-run-session -- sh -c 'set +e
     d.update(0.42, 2);
     setTimeout(() => d.update(null, 0), 300);
     setTimeout(() => d.setMenu([{ label: \"second.zip\", click: () => { opened = \"second\"; } }]), 2500);
+    setTimeout(() => d.close(), 5500);   // the bus answers with NameLost etc.; nothing may be written after this
     setTimeout(() => { require(\"fs\").writeFileSync(process.argv[1], JSON.stringify({ opened, st: d.state() })); process.exit(0); }, 6000);
   " "$res" & app=$!
   sleep 1

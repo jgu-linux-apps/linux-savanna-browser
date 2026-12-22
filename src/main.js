@@ -4,7 +4,7 @@
    and one sandboxed WebContentsView per tab. Savanna's own pages live under savanna://. */
 const {
   app, BaseWindow, WebContentsView, session, protocol, ipcMain, Menu, nativeTheme, clipboard,
-  shell, dialog, net, Notification, desktopCapturer, screen,
+  shell, dialog, net, Notification, desktopCapturer, screen, webFrameMain,
 } = require('electron');
 const fs = require('fs');
 const path = require('path');
@@ -18,6 +18,7 @@ const i18n = require('./i18n');
 const { t } = i18n;
 const shield = require('./shield');
 const { isPaymentPage } = require('./shieldSafe');
+const { joinFrame, syncFrames } = require('./frameScheme');
 const bookmarks = require('./bookmarks');
 const importers = require('./importers');
 const updater = require('./updater');
@@ -400,7 +401,7 @@ class Win {
     this.base.on('enter-full-screen', () => { this.ui('fullscreen', true); this.layout(); });
     this.base.on('leave-full-screen', () => { this.htmlFs = false; this.ui('fullscreen', false); this.layout(); });
     this.base.on('focus', () => { lastFocused = this; });
-    this.base.on('close', () => this.onClose());
+    this.base.on('close', (e) => { if (mustConfirm([this])) { e.preventDefault(); confirmClose([this], () => this.base.close()); return; } this.onClose(); });
     this.base.on('closed', () => this.onClosed());
     wins.add(this);
     lastFocused = this;
@@ -667,6 +668,33 @@ class Win {
   }
 }
 
+// Closing several tabs at once asks first (the window's x, Alt+F4, Ctrl+Q, the menu). A quit that did not come from the
+// user here (logout, an update restarting the app) passes through before-quit and is never held up.
+let quitting = false, confirmed = false, asking = false;
+const tabCount = (list) => list.reduce((n, w) => n + w.tabs.length, 0);
+const mustConfirm = (list) => settings.confirmClose && !quitting && !confirmed && tabCount(list) > 1;
+async function confirmClose(list, go, quit = false) {
+  if (asking) return;
+  asking = true;
+  try {
+    const host = list.includes(lastFocused) ? lastFocused : list[0];
+    const last = quit || list.length === wins.size;   // otherwise another window stays and the session goes on
+    const r = await dialog.showMessageBox(host.base, {
+      type: 'question', buttons: [t('bmCancel'), t(quit ? 'ccQuit' : 'ccClose')], defaultId: 1, cancelId: 0,
+      message: t(quit ? 'ccQuitTitle' : 'ccTitle', tabCount(list)),
+      detail: last && list.some((w) => !w.isPrivate) ? t(settings.restoreSession ? 'ccRestore' : 'ccLost') : t('ccWindow'),
+      checkboxLabel: t('ccNever'), checkboxChecked: false,
+    });
+    if (r.response !== 1) return;
+    if (r.checkboxChecked) setSettings({ confirmClose: false });
+    confirmed = true;
+    try { go(); } finally { confirmed = false; }
+  } finally { asking = false; }
+}
+function quitApp() {
+  if (mustConfirm([...wins])) confirmClose([...wins], () => app.quit(), true); else app.quit();
+}
+
 let lastClosedSession = null;
 function saveSession() {
   const list = [...wins].filter((w) => !w.isPrivate).map((w) => w.session()).filter((w) => w.urls.length || w.groups.length);
@@ -687,6 +715,8 @@ function wireTab(tab) {
   // the page went away without closeTab(): drop the tab at once, like a normal close, so nothing walks over it
   wc.once('destroyed', () => { const w = win(); if (w && !w.base.isDestroyed() && w.tabs.includes(tab)) w.closeTab(tab); });
   wc.on('did-navigate', (_e, url) => { tab.lastUrl = url; });
+  wc.on('did-frame-finish-load', (_e, isMain, pid, rid) => { if (!isMain && tab.reader) { const f = webFrameMain.fromId(pid, rid); if (f) joinFrame(f); } });
+  wc.on('did-start-navigation', (d) => { if (d.isMainFrame && !d.isSameDocument) tab.reader = false; });
 
   wc.on('page-title-updated', (_e, title) => {
     tab.title = title; push();
@@ -935,7 +965,7 @@ function handleKeys(e, input, w) {
     if (lower === 'f') return run(() => w.ui('find'));
     if (lower === 'p') return run(() => wc && wc.print());
     if (lower === 'j') return run(() => openPage(w, 'savanna://downloads/'));
-    if (lower === 'q') return run(() => app.quit());
+    if (lower === 'q') return run(quitApp);
     if (lower === 'i' && shift) return run(() => wc && wc.toggleDevTools());
     if (k === '=' || k === '+') return run(() => tab && zoom(tab, 1));
     if (k === '-' || k === '_') return run(() => tab && zoom(tab, -1));
@@ -1073,7 +1103,7 @@ function mainMenu(w, x, y) {
     { label: t('devtools'), accelerator: 'F12', enabled: !!tab, click: () => wc.toggleDevTools() },
     { label: t('about'), click: () => openPage(w, 'savanna://settings/#about') },
     { type: 'separator' },
-    { label: t('quit'), accelerator: 'Ctrl+Q', click: () => app.quit() },
+    { label: t('quit'), accelerator: 'Ctrl+Q', click: quitApp },
   ];
   showMenu(w, tpl, x, y, { align: 'right' });
 }
@@ -1740,6 +1770,9 @@ ipcMain.handle('page:darkFetch', async (e, url) => {
     return text.length > 3e6 ? null : { type: type || 'text/css', text };
   } catch { return null; }
 });
+ipcMain.on('page:darkState', (e, on) => {
+  if (e.senderFrame && !e.senderFrame.parent) { const tab = tabOf(e.sender); if (tab) { tab.reader = !!on; syncFrames(e.sender, tab.reader); } }
+});
 function applyDarkEverywhere() {
   for (const w of wins) for (const tab of w.tabs) {
     const wc = tab.view.webContents;
@@ -2078,7 +2111,7 @@ async function icloudAutoCheck() {
   }
 }
 // ---- encrypted Savanna profile (backup / restore)
-const PROFILE_SETTINGS = ['search', 'shield', 'shieldPolish', 'shieldCookies', 'phishing', 'httpsOnly', 'thirdPartyCookies', 'fingerprint', 'stripTracking', 'gpc', 'restoreSession',
+const PROFILE_SETTINGS = ['search', 'shield', 'shieldPolish', 'shieldCookies', 'phishing', 'httpsOnly', 'thirdPartyCookies', 'fingerprint', 'stripTracking', 'gpc', 'restoreSession', 'confirmClose',
   'bookmarksBar', 'doh', 'language', 'updateCheck', 'savePasswords', 'autofillPasswords', 'darkMode', 'darkToggled'];
 const profileFile = () => { const d = path.join(store.dir(), 'profile-backup'); fs.mkdirSync(d, { recursive: true, mode: 0o700 }); return path.join(d, 'Savanna Profile.savanna'); };
 async function profileKey() {
@@ -2380,6 +2413,7 @@ function linkNotice(w, url) {
 }
 
 app.on('before-quit', () => {
+  quitting = true;
   icloud.stop();
   dock.close();   // the dock also drops our entry once we leave the bus
   require('./keyring').stop();

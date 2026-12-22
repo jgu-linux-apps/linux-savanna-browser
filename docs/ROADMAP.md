@@ -71,6 +71,11 @@ Wzorem jest układ, zachowanie i funkcje Safari. Nazwa, ikona i grafiki są wła
   „zawsze tłumacz ten język” / „nigdy na tej stronie”. Domyślnie lokalnie (Bergamot + modele Firefox Translations, pobierane
   na żądanie, sprawdzane SHA-256), opcjonalnie Google, DeepL (własny klucz w pęku kluczy) albo LibreTranslate.
   DNS: wbudowany resolver Chromium (jak w Chrome/Brave) i jedno ciche ponowienie przy ERR_NAME_NOT_RESOLVED.
+- 0.6.7-beta: podgląd plików na Dysku Google w trybie ciemnym (przezroczyste ramki z jasnym tekstem nie dostają już białego tła),
+  ostrzeżenie przed zamknięciem kilku kart („Nie ostrzegaj ponownie”, przełącznik w Ustawieniach), przeciąganie okna za wolne miejsce
+  na belce i pasku zakładek (także z maksymalizacji), koniec błędu `[dock] bus: write after end` przy zamykaniu.
+- 0.6.8-beta: tryb ciemny zostaje włączony na stronach z upartym białym oknem (np. zgody na Onecie): Savanna przyciemnia samo okno,
+  a cały tryb ciemny wyłącza dopiero wtedy, gdy tekst nadal jest nieczytelny.
 
 ## 0.6.x – codzienna wygoda (następne, proponowane)
 1. ~~Lista pobranych, okienko przy ☆, pasek stanu linku, „Wycisz inne karty”, ukrywanie elementów, polska lista, banery ciasteczek, phishing~~ (0.6.4).

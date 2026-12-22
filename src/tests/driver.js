@@ -688,7 +688,8 @@ z.close()`, zipPath]);
       const twoBar = parsed.some(([p, c]) => c === '2' && p !== 'null' && +p > 0 && +p < 1);
       const end = api.dock.state();
       note('dockProgress', { samples: [...new Set(seen)].slice(0, 12), end, });
-      const fullWhileBusy = parsed.some(([p, c]) => c === '2' && p === '1');   // not 100 % while a sizeless download runs
+      // not 100 % while a sizeless download runs; a full bar in the last instant, with every byte in, is right
+      const fullWhileBusy = parsed.some(([p, c], k) => c === '2' && p === '1' && parsed.slice(k + 1).some(([q, n]) => n === '2' && q !== '1'));
       note('dockProgressOk', twoBar && !fullWhileBusy && end.last === 'null|0' && end.ready);
     }
     // ---- downloads popover: open / show in folder per file, the automatic "peek" after a download, dock menu, folder setting
@@ -1034,6 +1035,7 @@ z.close()`, zipPath]);
     await w.active.view.webContents.executeJavaScript("document.getElementById('privacy').scrollIntoView()");
     await shot(w, '39-settings-shield');
     }
+    await require('./window_checks')(api, { wait, note, shot, loaded });
     note('ok', true);
   } catch (e) {
     note('error', String(e && e.stack || e));

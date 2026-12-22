@@ -2,7 +2,7 @@
 
 A Safari-style, privacy-first web browser for Ubuntu GNOME, part of the JGu Linux Apps series.
 
-> **Beta.** 0.6.6-beta is the current release (0.6.0-beta was the first public one). It is used daily, but expect rough edges.
+> **Beta.** 0.6.8-beta is the current release (0.6.0-beta was the first public one). It is used daily, but expect rough edges.
 > Bug reports are welcome in [Issues](https://github.com/jgu-linux-apps/linux-savanna-browser/issues).
 
 ## Features
@@ -10,6 +10,9 @@ A Safari-style, privacy-first web browser for Ubuntu GNOME, part of the JGu Linu
 **Look and feel**
 - Safari-like single toolbar: tabs beside a compact address field, window buttons on the right, bookmarks bar.
 - Aurora light and dark theme with its own title bar; the dock icon follows the theme.
+- Drag the window by any free part of the toolbar or bookmarks bar; pulling a maximized window down restores it.
+- **Warning before closing several tabs** at once (window button, `Alt+F4`, `Ctrl+Q`), with “Do not warn me again” and
+  a switch in Settings → General.
 - Tab groups with their own names, History (`Ctrl+H`), inline address completion (type `you`, press Enter).
 - Link status bar: the address of the link under the pointer at the bottom of the window.
 - Zoom badge in the address field (for example `125%`) whenever a page is not at 100%; click it to reset.
@@ -26,7 +29,8 @@ A Safari-style, privacy-first web browser for Ubuntu GNOME, part of the JGu Linu
 - Chromium engine (Electron, castLabs build) with **Widevine DRM**, so Netflix, Spotify, Apple Music and other
   streaming sites play (Widevine L3, as in Chrome on Linux). Google sign-in and YouTube work.
 - **Dark mode for web pages** (Dark Reader): follows the system, always on or off, with per-site exceptions.
-  Checkout and payment pages are never darkened.
+  Checkout and payment pages are never darkened. Boxes a page keeps white (consent windows) are darkened one by one, and
+  see-through frames such as Google Drive's file preview stay dark.
 
 **Privacy**
 - **Shield**: ad and tracker blocking (Ghostery engine, EasyList/EasyPrivacy based lists, updated weekly), a per-site
@@ -75,7 +79,7 @@ Requires Ubuntu with GNOME on amd64 (developed on Ubuntu 26.10).
 Download the `.deb` from [Releases](https://github.com/jgu-linux-apps/linux-savanna-browser/releases/latest), then:
 
 ```bash
-sudo apt install ./linux-savanna-browser_0.6.6-beta_amd64.deb
+sudo apt install ./linux-savanna-browser_0.6.8-beta_amd64.deb
 ```
 
 To make it the default browser, pick Linux Savanna Browser for Web in GNOME Settings → Apps → Default Apps.
