@@ -1,0 +1,22 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:">
+<title>Read later</title>
+<link rel="stylesheet" href="pages.css">
+<link rel="stylesheet" href="history.css">
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <h1 data-s="readingList">Read later</h1>
+    <input id="search" type="search" data-ph="rlSearch">
+    <div class="chips"><button class="btn chip on" data-show="unread" data-s="rlUnread"></button><button class="btn chip" data-show="all" data-s="rlAll"></button></div>
+  </div>
+  <div id="list"></div>
+</div>
+<script src="common.js"></script>
+<script src="reading.js"></script>
+</body>
+</html>

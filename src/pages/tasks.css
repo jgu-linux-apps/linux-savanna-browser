@@ -1,0 +1,5 @@
+table { width: 100%; border-collapse: collapse; } th { text-align: left; font-size: 12px; font-weight: 600; color: var(--fg2); padding: 10px 14px; }
+td { padding: 9px 14px; border-top: 1px solid var(--line); vertical-align: middle; } .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+td .t { display: flex; align-items: center; gap: 9px; cursor: pointer; max-width: 470px; } td .t img { width: 16px; height: 16px; flex: none; } td .t span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+td .t + .t { margin-top: 6px; } td.act { text-align: right; white-space: nowrap; } td.act .btn { padding: 4px 10px; font-size: 12.5px; margin-left: 6px; }
+tfoot td { font-weight: 600; } .msg { min-height: 20px; margin: 10px 2px; }

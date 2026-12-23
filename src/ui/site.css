@@ -1,0 +1,36 @@
+/* Questions from pages, the site panel (padlock) and the screen sharing picker - Aurora light/dark, see app.css for the variables */
+#askpop, #sitepop, #sharepop { width: 360px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+#askpop .pwk svg, #sitepop .pwk svg, #sharepop .pwk svg { width: 19px; height: 19px; color: var(--accent); }
+#askpop.warn .pwk { background: rgba(245, 158, 11, .18); }
+#askpop.warn .pwk svg { color: #a35a07; }
+.asklist { margin: 4px 0 0; padding: 0; list-style: none; }
+.asklist li { padding: 2px 0; color: var(--fg); font-size: 13.5px; }
+.asklist li::before { content: "•"; color: var(--accent); margin-right: 8px; }
+.asknote { font-size: 12.5px; color: #a35a07; }
+.askin { height: 32px; width: 100%; border-radius: 8px; border: 0; outline: 0; background: var(--pill); box-shadow: 0 0 0 1px var(--line); color: var(--fg); padding: 0 10px; font: inherit; font-size: 14px; user-select: text; }
+.askin:focus { box-shadow: 0 0 0 2px var(--accent); }
+#askpop .pwa, #sharepop .pwa { margin-top: 4px; }
+#secure { cursor: default; }
+#securebtn { min-width: 22px; padding: 0 4px; }
+#securebtn .sec { margin: 0; }
+#pill.focus #securebtn, #pill.internal #securebtn { display: none; }
+.siteconn { font-size: 13px; }
+.siteconn.bad { color: var(--danger); font-weight: 600; }
+.sitesub { font-size: 12px; color: var(--fg2); }
+.siterow { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 32px; border-top: 1px solid var(--line); padding: 4px 0; font-size: 13px; }
+.siteh { font-size: 12px; font-weight: 600; color: var(--fg2); margin-top: 4px; }
+.seg { display: flex; border-radius: 8px; background: var(--hover); padding: 2px; gap: 2px; }
+.seg button { padding: 3px 9px; border-radius: 6px; font-size: 12px; color: var(--fg); }
+.seg button:hover { background: var(--accent-soft); }
+.seg button.on { background: var(--accent); color: #fff; }
+.seg button.on.no { background: var(--danger); }
+.sharelist { max-height: 300px; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
+.sharelist.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.shareit { display: flex; align-items: center; gap: 9px; padding: 7px 9px; border-radius: 8px; text-align: left; min-width: 0; color: var(--fg); }
+.shareit:hover { background: var(--hover); }
+.shareit.on { background: var(--accent-soft); box-shadow: 0 0 0 2px var(--accent) inset; }
+.shareit img.fv { width: 16px; height: 16px; object-fit: contain; flex: none; }
+.shareit span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.grid .shareit { flex-direction: column; align-items: stretch; }
+.grid .shareit img { width: 100%; height: 86px; object-fit: contain; border-radius: 6px; background: var(--hover); }
+@media (prefers-color-scheme: dark) { .asknote, #askpop.warn .pwk svg { color: var(--warn); } }

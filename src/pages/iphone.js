@@ -90,11 +90,9 @@ const icErr = (e) => S['icErr_' + e] || fmt(S.icErr_other, e);
 function icMsg(text, cls = 'muted') { $('ic-msg').className = 'small ' + cls; $('ic-msg').textContent = text || ''; }
 function icShow(st) {
   $('ic-na').hidden = st.available;
-  $('ic-login').hidden = !st.available || st.state === 'ready' || st.state === '2fa';
-  $('ic-2fa').hidden = st.state !== '2fa';
+  $('ic-login').hidden = !st.available || st.state === 'ready';
   $('ic-ready').hidden = st.state !== 'ready';
   $('e-iclabel').hidden = st.state !== 'ready';
-  if (st.appleId && !$('ic-id').value) $('ic-id').value = st.appleId;
   if (st.state === 'ready') { $('ic-who').textContent = fmt(S.icConnected, st.appleId); $('ic-auto').checked = st.auto; }
 }
 async function refreshCloud() {
@@ -121,27 +119,8 @@ async function refreshCloud() {
     box.appendChild(row);
   }
 }
-$('ic-connect').addEventListener('click', async () => {
-  icMsg('…');
-  const r = await savanna.call('icloud:login', $('ic-id').value, $('ic-pw').value);
-  $('ic-pw').value = '';
-  if (!r.ok) return icMsg(icErr(r.error === 'missing' ? 'auth_failed' : r.error), 'err');
-  icMsg('');
-  icShow({ available: true, appleId: $('ic-id').value.trim(), state: r.state, auto: true });
-  if (r.state === '2fa') $('ic-code').focus(); else refreshCloud();
-});
-$('ic-verify').addEventListener('click', async () => {
-  const r = await savanna.call('icloud:verify', $('ic-code').value);
-  $('ic-code').value = '';
-  if (!r.ok) return icMsg(icErr(r.error), 'err');
-  icMsg('');
-  icShow(await savanna.call('icloud:status'));
-  refreshCloud();
-});
-$('ic-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('ic-verify').click(); });
-$('ic-pw').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('ic-connect').click(); });
+$('ic-connect').addEventListener('click', () => { location.href = 'savanna://backup/#icloud'; });
 $('ic-check').addEventListener('click', refreshCloud);
-$('ic-logout').addEventListener('click', async () => { await savanna.call('icloud:logout'); $('ic-id').value = ''; icShow({ available: true, state: 'out' }); $('ic-files').textContent = ''; });
 $('ic-auto').addEventListener('change', () => savanna.call('settings:set', { icloudAutoCheck: $('ic-auto').checked }));
 
 ready(async () => {

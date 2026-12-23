@@ -1,0 +1,24 @@
+/* Reader button and its appearance popover, short messages under the toolbar */
+#rdbtn.on { color: var(--accent); background: var(--accent-soft, var(--hover)); }
+#rdpop { width: 300px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.seg { display: flex; gap: 4px; padding: 3px; border-radius: 10px; background: var(--hover); }
+.seg button { flex: 1; height: 32px; border-radius: 8px; font-size: 12.5px; color: var(--fg); }
+.seg button:hover { background: var(--hover); }
+#rdpop .seg button.on { color: var(--fg); background: var(--pop); box-shadow: 0 0 0 2px var(--accent); }
+.seg .big { font-size: 18px; } .seg .small { font-size: 12px; } .seg .serif { font-family: Georgia, "Noto Serif", "DejaVu Serif", serif; }
+#toast { position: fixed; left: 50%; transform: translateX(-50%); top: 6px; z-index: 8; padding: 8px 16px; border-radius: 10px; background: var(--pop); color: var(--fg); box-shadow: 0 0 0 1px var(--line), 0 6px 20px rgba(0, 0, 0, .18); font-size: 13px; pointer-events: none; }
+#instbadge { -webkit-app-region: no-drag; height: 26px; max-width: 130px; padding: 0 11px; border-radius: 13px; background: var(--gc); color: var(--gt); font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: none; }
+/* a site opened as an app: no tabs, no address bar - unless the site opened a second tab */
+#apptitle { flex: 1 1 auto; min-width: 0; text-align: center; font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; -webkit-app-region: drag; }
+body.app #groupbtn, body.app #ovbtn, body.app #newtab, body.app:not(.many) #strip { display: none; }
+body.app.many #apptitle { display: none; }
+#exts { display: flex; flex: none; } #exts:empty { display: none; }
+.icon.ext { position: relative; } .icon.ext img { width: 18px; height: 18px; object-fit: contain; } .icon.ext.off { opacity: .4; }
+.icon.ext i { position: absolute; right: 0; bottom: 1px; min-width: 14px; height: 13px; padding: 0 3px; border-radius: 4px; font: 700 9px/13px Ubuntu, sans-serif; color: #fff; text-align: center; }
+/* read aloud: the player and its popover */
+#speak { display: flex; align-items: center; flex: none; gap: 1px; height: 30px; padding: 0 4px; border-radius: 15px; background: var(--accent-soft, var(--hover)); -webkit-app-region: no-drag; } #speak[hidden] { display: none; }
+#speak .icon { width: 26px; height: 26px; } #sprate { height: 24px; min-width: 42px; padding: 0 7px; border-radius: 12px; font-size: 12px; font-weight: 600; color: var(--fg); white-space: nowrap; font-variant-numeric: tabular-nums; } #sprate:hover { background: var(--hover); } #speak.load #sprate { font-weight: 500; }
+#spbtn.on { color: var(--accent); }
+#sppop { width: 320px; padding: 14px; display: flex; flex-direction: column; gap: 8px; } #sppop[hidden] { display: none; }
+#sppop .seg button.on { color: var(--fg); background: var(--pop); box-shadow: 0 0 0 2px var(--accent); } .spt { font-size: 12px; color: var(--fg2); }
+.spv { display: flex; justify-content: space-between; align-items: center; height: 34px; padding: 0 12px; border-radius: 9px; font-size: 13px; color: var(--fg); background: var(--hover); } .spv small { color: var(--fg2); } .spv.on { box-shadow: inset 0 0 0 2px var(--accent); }

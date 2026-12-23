@@ -1,0 +1,21 @@
+#!/usr/bin/python3 -I
+"""rclone for tests: signing in is a local page, everything else is the real rclone on a local folder (alias)."""
+import base64, http.server, json, os, sys
+if sys.argv[1:2] == ["authorize"]:
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200); self.send_header("content-type", "text/html; charset=utf-8"); self.end_headers()
+            if self.path.startswith("/auth"):
+                self.wfile.write('<!doctype html><title>Logowanie (test)</title><h1>Test</h1><a id="yes" href="/?code=ok">Allow</a> <a id="no" href="/?error=access_denied">Deny</a>'.encode())
+            elif self.path.startswith("/?"):
+                self.wfile.write(b"Success"); self.server.answer = self.path
+        def log_message(self, *a): pass
+    s = http.server.HTTPServer(("127.0.0.1", 0), H); s.answer = None
+    print(f"go to the following link: http://127.0.0.1:{s.server_port}/auth?state=abc-1", file=sys.stderr, flush=True)
+    while not s.answer: s.handle_request()
+    if "error" in s.answer: print("Error: access_denied", file=sys.stderr); sys.exit(1)
+    t = json.dumps({"access_token": "a", "refresh_token": "r", "expiry": "2030-01-01T00:00:00Z"})
+    print("Paste the following into your remote machine --->\n" + base64.b64encode(json.dumps({"token": t}).encode()).decode() + "\n<---End paste"); sys.exit(0)
+e = os.path.join(os.environ.get("SAVANNA_GDRIVE_MOCK", "/nonexistent"), ".fail")
+if os.path.exists(e): print(open(e).read(), file=sys.stderr); sys.exit(1)
+os.execv("/usr/bin/rclone", ["rclone", *sys.argv[1:]])

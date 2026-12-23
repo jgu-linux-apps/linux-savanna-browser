@@ -1,0 +1,13 @@
+/* savanna://backup */
+.hint { font-size: 12.5px; color: var(--fg2); margin-top: 2px; }
+.pic { width: 26px; height: 26px; flex: none; fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.dot { width: 12px; height: 12px; border-radius: 50%; flex: none; margin: 0 7px; background: var(--fg3); } .dot.ok { background: var(--good); } .dot.err { background: var(--danger); } .dot.warnl { background: #d97706; }
+.place { border-top: 1px solid var(--line); } .place .setting { border-bottom: 0; } #local { border-bottom: 0; }
+.btns, .prow { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; } .btns { flex: none; max-width: 45%; justify-content: flex-end; }
+.prow input { flex: 1 1 200px; } .grow { flex: 1; } .foot { margin-top: 18px; }
+.form { display: flex; flex-direction: column; gap: 10px; padding: 14px 18px; } .place .form { padding: 0 18px 16px 60px; }
+.ft { font-weight: 600; }
+.msg { padding: 0 18px 14px; } .msg:empty { display: none; } .place .msg { padding-left: 60px; }
+label { display: flex; align-items: center; gap: 10px; } label input[type=checkbox] { width: 17px; height: 17px; accent-color: var(--accent); }
+.want { margin-top: 6px; font-size: 13px; } .setting .txt .want { font-weight: 400; }
+.warnl { color: #a8480a; } @media (prefers-color-scheme: dark) { .warnl { color: #f59e0b; } }

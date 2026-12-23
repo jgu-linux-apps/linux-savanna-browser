@@ -49,6 +49,42 @@ async function downloadDirRow() {
   r.append(txt, btns);
   return r;
 }
+const langName = (code) => { try { return new Intl.DisplayNames([S.hiLocale || 'en'], { type: 'language' }).of(code); } catch { return code; } };
+// spelling languages: chips with x, and a list to add one more
+async function spellRow() {
+  const all = await savanna.call('spell:langs');
+  const on = cfg.settings.spellLangs.length ? cfg.settings.spellLangs : [S.hiLocale && S.hiLocale.startsWith('pl') ? 'pl' : 'en-GB', 'en-US'];
+  const r = el('div', 'setting'); r.id = 'spellrow';
+  const txt = el('div', 'txt'); txt.appendChild(el('div', '', S.setSpellLangs));
+  const box = el('div', 'chips');
+  for (const v of on) {
+    const c = el('span', 'chip', langName(v)), x = el('button', '', '×'); x.title = S.permRemove || '';
+    x.disabled = on.length < 2;
+    x.addEventListener('click', () => savanna.call('settings:set', { spellLangs: on.filter((y) => y !== v) }));
+    c.appendChild(x); box.appendChild(c);
+  }
+  const add = el('select'); add.appendChild(el('option', '', '+'));
+  for (const [v, n] of all.filter((x) => !on.includes(x)).map((v) => [v, langName(v)]).sort((a, b) => a[1].localeCompare(b[1]))) { const o = el('option', '', n); o.value = v; add.appendChild(o); }
+  add.addEventListener('change', () => savanna.call('settings:set', { spellLangs: [...on, add.value] }));
+  box.appendChild(add);
+  r.append(txt, box);
+  return r;
+}
+// decisions sites were given ("Remember for this site", site panel)
+async function renderPerms(list) {
+  const box = $('permcard');
+  list = list || await savanna.call('perms:list');
+  box.textContent = '';
+  if (!list.length) { const r = el('div', 'setting'); r.appendChild(el('div', 'hint', S.setPermsNone)); box.appendChild(r); return; }
+  for (const { origin, perms } of list) {
+    const r = el('div', 'setting prm'), txt = el('div', 'txt');
+    txt.appendChild(el('div', '', hostOf(origin)));
+    txt.appendChild(el('div', 'hint', Object.entries(perms).map(([k, v]) => `${S['kind_' + k]}: ${(v ? S.siteAllow : S.siteBlock).toLowerCase()}`).join(' · ')));
+    const b = el('button', 'btn', S.setPermsRemove);
+    b.addEventListener('click', async () => renderPerms(await savanna.call('perms:remove', origin)));
+    r.append(txt, b); box.appendChild(r);
+  }
+}
 async function render() {
   cfg = await savanna.call('settings:get');
   const g = $('general');
@@ -59,8 +95,11 @@ async function render() {
   g.appendChild(toggle('downloadAsk', S.setDlAsk));
   g.appendChild(toggle('restoreSession', S.setRestore));
   g.appendChild(toggle('confirmClose', S.setConfirmClose));
+  g.appendChild(toggle('sleepTabs', S.setSleep, S.setSleepHint));
   g.appendChild(toggle('bookmarksBar', S.setBar));
   g.appendChild(toggle('updateCheck', S.setUpdateAuto, S.setUpdateAutoHint));
+  g.appendChild(toggle('spell', S.setSpell, S.setSpellHint));
+  if (cfg.settings.spell) g.appendChild(await spellRow());
   g.appendChild(select('language', S.setLanguage, [['auto', S.setLangAuto], ['pl', 'Polski'], ['en', 'English']], null, true));
   const p = $('privacy');
   p.textContent = '';
@@ -88,6 +127,8 @@ async function render() {
   p.appendChild(toggle('gpc', S.setGpc, S.setGpcHint));
   p.appendChild(select('doh', S.setDoh, [['off', S.setDohOff], ['cloudflare', 'Cloudflare (1.1.1.1)'], ['quad9', 'Quad9 (9.9.9.9)']], S.setDohHint, true));
 
+  await renderPerms();
+  await renderMore();   // settingsMore.js
   await renderTranslate();
 
   const a = await savanna.call('about');
@@ -183,83 +224,19 @@ $('upcheck').addEventListener('click', () => savanna.call('update:check'));
 $('upinstall').addEventListener('click', () => savanna.call('update:install'));
 savanna.on('update-changed', renderUpdate);
 
-$('clear').addEventListener('click', async () => {
-  if (!confirm(S.clearConfirm)) return;
-  await savanna.call('clearData');
-  $('clearmsg').textContent = S.setCleared;
-});
-
-// ---- Savanna profile
-const perr = (e) => {
-  const m = String(e && e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
-  return { 'short-password': S.profErr_short, 'wrong-password': S.profErr_wrong, 'not-a-profile': S.profErr_bad, not_found: S.profErr_notfound }[m] || m;
-};
-function pmsg(t, cls = 'muted') { $('p-msg').className = 'small ' + cls; $('p-msg').textContent = t || ''; }
-const when = (t) => (t ? new Date(t).toLocaleString() : S.profNever);
-async function renderProfile() {
-  const st = await savanna.call('profile:status');
-  $('p-off').hidden = st.enabled; $('p-on').hidden = !st.enabled;
-  const icReady = st.icloud.appleId && st.icloud.state === 'ready';
-  $('p-uphint').hidden = !!st.icloud.appleId;
-  $('p-upload').checked = st.upload; $('p-upload').disabled = !st.icloud.appleId;
-  $('p-last').textContent = fmt(S.profLast, when(st.lastBackup)) + (st.icloud.appleId ? ' · ' + fmt(S.profLastUp, when(st.lastUpload)) : '');
-  $('r-icloud').disabled = !icReady;
+// ---- backup: the whole of it is on savanna://backup
+async function renderBackup() {
+  const st = await savanna.call('profile:status'), want = ['icloud', 'gdrive'].filter((id) => st[id].connected && st[id].want), bad = want.filter((id) => st[id].behind), e = $('bkstate');
+  [e.textContent, e.className] = !st.enabled ? [S.bkOff, ''] : bad.length ? [fmt(S.bkMissing, bad.map((id) => (id === 'icloud' ? S.bkICloud : S.bkGDrive)).join(', ')), 'err'] : want.length ? [fmt(S.bkCount, want.length + 1), 'ok'] : [S.profOnlyHere, 'warnl'];
 }
-function backedUp(r) {
-  let t = S.profBackedUp;
-  if (r.uploaded === true) t += ' ' + S.profUploaded; else if (r.uploaded) t += ' ' + fmt(S.profUploadFailed, r.uploaded);
-  pmsg(t, r.uploaded && r.uploaded !== true ? 'err' : 'ok');
-}
-$('p-setup').addEventListener('click', async () => {
-  const a = $('p-pw').value, b = $('p-pw2').value;
-  if (a.length < 10) return pmsg(S.profErr_short, 'err');
-  if (a !== b) return pmsg(S.profErr_mismatch, 'err');
-  pmsg('…');
-  try { const r = await savanna.call('profile:setup', a); $('p-pw').value = ''; $('p-pw2').value = ''; backedUp(r); } catch (e) { pmsg(perr(e), 'err'); }
-  renderProfile();
-});
-$('p-now').addEventListener('click', async () => { pmsg('…'); try { backedUp(await savanna.call('profile:backupNow')); } catch (e) { pmsg(perr(e), 'err'); } renderProfile(); });
-$('p-saveas').addEventListener('click', async () => { try { const r = await savanna.call('profile:saveAs'); if (r) pmsg(fmt(S.ipExpDone, r.file), 'ok'); } catch (e) { pmsg(perr(e), 'err'); } });
-$('p-upload').addEventListener('change', () => savanna.call('profile:setUpload', $('p-upload').checked));
-$('p-disable').addEventListener('click', async () => { if (confirm(S.profDisableQ)) { await savanna.call('profile:disable'); renderProfile(); pmsg(''); } });
-async function opened(r) {
-  if (!r) return;
-  if (r.ok === false) return pmsg(perr(r.error), 'err');
-  $('r-found').textContent = fmt(S.profFound, new Date(r.created).toLocaleString(), r.app || '?');
-  $('r-unlock').hidden = false; $('r-choose').hidden = true; $('r-pw').focus(); pmsg('');
-}
-$('r-icloud').addEventListener('click', async () => { pmsg('…'); try { await opened(await savanna.call('profile:openICloud')); } catch (e) { pmsg(perr(e), 'err'); } });
-$('r-file').addEventListener('click', async () => { try { await opened(await savanna.call('profile:openFile')); } catch (e) { pmsg(perr(e), 'err'); } });
-$('r-open').addEventListener('click', async () => {
-  pmsg('…');
-  try {
-    const s = await savanna.call('profile:unlock', $('r-pw').value);
-    $('r-pw').value = '';
-    $('r-contents').textContent = fmt(S.profContents, s.bookmarks, s.passwords, s.history);
-    $('r-hint').textContent = s.fresh ? S.profFreshHint : S.profMergeHint;
-    $('r-unlock').hidden = true; $('r-choose').hidden = false; pmsg('');
-  } catch (e) { pmsg(perr(e), 'err'); }
-});
-$('r-pw').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('r-open').click(); });
-$('r-go').addEventListener('click', async () => {
-  pmsg('…');
-  try {
-    const r = await savanna.call('profile:restore', { bookmarks: $('r-bm').checked, passwords: $('r-pws').checked, history: $('r-hi').checked, settings: $('r-set').checked });
-    $('r-choose').hidden = true;
-    const parts = [S.profDone];
-    if (r.passwords) parts.push(fmt(S.pwImDone, r.passwords.added, r.passwords.updated, r.passwords.skipped));
-    if (r.backupsOn) parts.push(S.profBackupsOn);
-    pmsg(parts.join(' '), 'ok');
-    renderProfile();
-  } catch (e) { pmsg(perr(e), 'err'); }
-});
+$('bkopen').addEventListener('click', () => { location.href = 'savanna://backup/'; });
 
 ready(async () => {
   document.title = S.setTitle;
-  renderProfile();
+  renderBackup();
   if (location.hash === '#profile') $('profile').scrollIntoView();
   await render();
   if (location.hash === '#about') $('about').scrollIntoView();
   if (location.hash === '#updates') $('updates').scrollIntoView();
 });
-savanna.on('settings-changed', render);
+savanna.on('settings-changed', () => { render(); renderBackup(); });

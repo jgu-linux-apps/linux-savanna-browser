@@ -9,8 +9,22 @@ const SEARCH = {
   ecosia: { name: 'Ecosia', url: 'https://www.ecosia.org/search?q=%s' },
 };
 
+// the user's own search engines: {id, name, url with %s, key}; `key` typed first in the address bar picks that engine
+const cleanEngines = (l) => (Array.isArray(l) ? l : []).filter((x) => x && /^c[a-z0-9]{4,}$/.test(x.id) && /^https?:\/\/[^\s]+$/.test(x.url) && x.url.includes('%s') && String(x.name || '').trim())
+  .slice(0, 30).map((x) => ({ id: x.id, name: String(x.name).trim().slice(0, 40), url: x.url, key: String(x.key || '').trim().toLowerCase().replace(/\s+/g, '').slice(0, 12) }));
+const engines = () => Object.assign({}, SEARCH, Object.fromEntries(cleanEngines(settings.searchCustom).map((x) => [x.id, x])));
+const engine = () => engines()[settings.search] || SEARCH[DEFAULTS.search];
+// "yt cats" -> the engine with the key "yt" searches for "cats"; null when no key matches
+function searchUrl(text, only = false) {
+  const m = /^(\S+)\s+(.+)$/s.exec(String(text).trim());
+  const own = m && cleanEngines(settings.searchCustom).find((x) => x.key && x.key === m[1].toLowerCase());
+  if (!own && only) return null;
+  return (own || engine()).url.replaceAll('%s', () => encodeURIComponent(own ? m[2] : text));
+}
+
 const DEFAULTS = {
   search: 'duckduckgo',
+  searchCustom: [],        // own search engines (cleanEngines)
   shield: true,            // ad and tracker blocking
   httpsOnly: true,         // upgrade http:// and warn before falling back
   thirdPartyCookies: false, // false = blocked
@@ -34,6 +48,14 @@ const DEFAULTS = {
   profileUploadICloud: true, // keep the backup in iCloud Drive/Savanna as well
   profileLastBackup: 0,
   profileLastUpload: 0,
+  icloudUploadError: '',   // why the newest backup is not in iCloud Drive ('' = it is, or it was not tried)
+  gdriveOn: false,         // signed in to Google Drive (the token is in the GNOME keyring)
+  gdriveAccount: '',
+  gdriveUpload: true,      // keep the backup in Google Drive
+  gdriveFolder: '',
+  gdriveFolderId: '',      // the folder may be moved or renamed on Drive
+  gdriveLastUpload: 0,
+  gdriveUploadError: '',
   darkMode: 'system',      // system | always | off: dark mode for web pages
   darkToggled: [],         // sites where the user flipped dark mode for this site
   downloadDir: '',         // '' = the system Downloads folder
@@ -46,11 +68,18 @@ const DEFAULTS = {
   translateOffer: true,    // address-bar icon when a page is in another language
   translateAlways: [],     // languages translated automatically
   translateNever: [],      // sites never offered a translation
+  reader: null,            // look of the reader: {theme, font, size, width} (reader.js)
+  speakRate: 1,            // read aloud: speed
+  speakVoices: {},         // read aloud: {language: voice id} (speech.js)
+  sleepTabs: true,         // background tabs not used for 30 minutes give their memory back
+  spell: true,             // check spelling in text fields
+  spellLangs: [],          // [] = the interface language and English
   libreUrl: '',            // LibreTranslate server (the API key is in the keyring)
 };
 
 const settings = Object.assign({}, DEFAULTS, readJSON('settings.json', {}));
-if (!SEARCH[settings.search]) settings.search = DEFAULTS.search;
+settings.searchCustom = cleanEngines(settings.searchCustom);
+if (!engines()[settings.search]) settings.search = DEFAULTS.search;
 
 const listeners = new Set();
 
@@ -59,7 +88,8 @@ function set(patch) {
     if (!(k in DEFAULTS)) continue;
     if (typeof v !== typeof DEFAULTS[k] || Array.isArray(v) !== Array.isArray(DEFAULTS[k])) continue;
     if (k === 'darkMode' && !['system', 'always', 'off'].includes(v)) continue;
-    if (k === 'search' && !SEARCH[v]) continue;
+    if (k === 'search' && !engines()[v]) continue;
+    if (k === 'searchCustom') { settings.searchCustom = cleanEngines(v); if (!engines()[settings.search]) settings.search = DEFAULTS.search; continue; }
     if (k === 'translateEngine' && !['local', 'google', 'deepl', 'libre'].includes(v)) continue;
     if (k === 'translateTo' && !/^(auto|[a-z]{2,3})$/.test(v)) continue;
     settings[k] = v;
@@ -69,4 +99,4 @@ function set(patch) {
   return settings;
 }
 
-module.exports = { settings, set, SEARCH, DEFAULTS, onChange: (fn) => listeners.add(fn) };
+module.exports = { settings, set, SEARCH, engines, searchUrl, DEFAULTS, onChange: (fn) => listeners.add(fn) };

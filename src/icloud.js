@@ -93,12 +93,12 @@ async function profile(appleId, req, timeout) {
   if (!c.ok || c.state !== 'ready') return { ok: false, error: 'login_required' };
   return call(req, timeout);
 }
-const profileInfo = (appleId) => profile(appleId, { cmd: 'profile_info' });
-const profileUpload = (appleId, file) => profile(appleId, { cmd: 'profile_upload', path: file }, 600000);
-const profileDownload = (appleId, dest) => profile(appleId, { cmd: 'profile_download', dest }, 600000);
+const profileList = (appleId) => profile(appleId, { cmd: 'profile_list' });
+const profileUpload = (appleId, file, to) => profile(appleId, { cmd: 'profile_upload', path: file, dir: to.dir, name: to.name }, 600000);
+const profileDownload = (appleId, from, dest) => profile(appleId, { cmd: 'profile_download', dir: from.dir, name: from.name, dest }, 600000);
 function logout(sessionDir) {
   stop();
   try { fs.rmSync(sessionDir, { recursive: true, force: true }); } catch {}
 }
 
-module.exports = { available, connect, verify, list, download, trash, upload, profileInfo, profileUpload, profileDownload, logout, stop, state: () => state };
+module.exports = { available, connect, verify, list, download, trash, upload, profileList, profileUpload, profileDownload, logout, stop, state: () => state };

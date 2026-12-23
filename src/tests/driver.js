@@ -11,7 +11,7 @@ const note = (k, v) => { log.push([k, v]); console.log('[test]', k, JSON.stringi
 async function shot(w, name) {
   await wait(700);
   const chrome = await w.chrome.webContents.capturePage();
-  const tab = w.active ? await w.active.view.webContents.capturePage() : null;
+  const tab = w.active ? await Promise.race([w.active.view.webContents.capturePage(), wait(3000)]) : null;   // a tab that has not drawn yet never answers
   fs.writeFileSync(path.join(OUT, name + '-chrome.png'), chrome.toPNG());
   if (tab) fs.writeFileSync(path.join(OUT, name + '-tab.png'), tab.toPNG());
 }
@@ -344,12 +344,12 @@ z.close()`, zipPath]);
     const mockDl = path.join(process.env.SAVANNA_ICLOUD_MOCK, 'Downloads');
     fs.mkdirSync(mockDl, { recursive: true });
     fs.copyFileSync(zipPath, path.join(mockDl, 'Safari Export 2026-11-24.zip'));
-    await ip.executeJavaScript("location.reload()"); await loaded(ip); await wait(800);
+    ip.loadURL('savanna://backup/#icloud'); await loaded(ip); await wait(800);
     await ip.executeJavaScript("document.getElementById('ic-id').value = 'me@example.com'; document.getElementById('ic-pw').value = 'mock-pass'; document.getElementById('ic-connect').click()");
     await wait(1500);
     note('icloud2fa', await ip.executeJavaScript("!document.getElementById('ic-2fa').hidden"));
     await ip.executeJavaScript("document.getElementById('ic-code').value = '123456'; document.getElementById('ic-verify').click()");
-    await wait(2000);
+    await wait(1500); ip.loadURL('savanna://iphone/'); await loaded(ip); await wait(2000);
     note('icloudReady', await ip.executeJavaScript("[!document.getElementById('ic-ready').hidden, document.getElementById('ic-who').textContent, document.getElementById('ic-files').textContent]"));
     await shot(w, '17-icloud');
     await ip.executeJavaScript("document.querySelector('#ic-files .btn').click()"); await wait(1500);
@@ -360,12 +360,12 @@ z.close()`, zipPath]);
       fs.readdirSync(path.join(process.env.XDG_CACHE_HOME, 'linux-savanna-browser', 'icloud')).length]);
 
     // Savanna profile: encrypted backup to (mock) iCloud Drive, lose data, restore
-    w.addTab('savanna://settings/#profile'); await loaded(w.active.view.webContents); await wait(800);
+    w.addTab('savanna://backup/'); await loaded(w.active.view.webContents); await wait(800);
     const sp = w.active.view.webContents;
     await sp.executeJavaScript("document.getElementById('p-pw').value = 'test-profil-123'; document.getElementById('p-pw2').value = 'test-profil-123'; document.getElementById('p-setup').click()");
     await wait(4000);
-    const mockProfile = path.join(process.env.SAVANNA_ICLOUD_MOCK, 'Savanna', 'Savanna Profile.savanna');
-    note('profileBackup', [await sp.executeJavaScript("document.getElementById('p-msg').textContent"), fs.existsSync(mockProfile),
+    const mockProfile = path.join(process.env.SAVANNA_ICLOUD_MOCK, 'Savanna – kopia zapasowa', 'Kopia zapasowa Savanny.savanna');
+    note('profileBackup', [await sp.executeJavaScript("document.getElementById('p-where').textContent"), fs.existsSync(mockProfile),
       fs.readFileSync(mockProfile).includes(Buffer.from('Test-Haslo-1'))]);
     await shot(w, '18-profile');
     const anna = api.passwords.list().find((x) => x.username === 'anna@example.com');
@@ -374,14 +374,15 @@ z.close()`, zipPath]);
     api.bookmarks.remove(wiki.id);
     await sp.executeJavaScript("document.getElementById('r-icloud').click()"); await wait(1500);
     await sp.executeJavaScript("document.getElementById('r-pw').value = 'zle-haslo-123'; document.getElementById('r-open').click()"); await wait(2500);
-    const wrong = await sp.executeJavaScript("document.getElementById('p-msg').textContent");
+    const wrong = await sp.executeJavaScript("document.getElementById('r-msg').textContent");
     await sp.executeJavaScript("document.getElementById('r-pw').value = 'test-profil-123'; document.getElementById('r-open').click()"); await wait(2500);
     const contents = await sp.executeJavaScript("document.getElementById('r-contents').textContent");
     await sp.executeJavaScript("document.getElementById('r-go').click()"); await wait(2500);
-    note('profileRestore', [wrong, contents, await sp.executeJavaScript("document.getElementById('p-msg').textContent"),
+    note('profileRestore', [wrong, contents, await sp.executeJavaScript("document.getElementById('r-msg').textContent"),
       api.passwords.list().some((x) => x.username === 'anna@example.com'),
       JSON.stringify(api.bookmarks.get()).includes('pl.wikipedia.org')]);
     const annaBack = api.passwords.list().find((x) => x.username === 'anna@example.com');
+    note('profileRestoreOk', fs.existsSync(mockProfile) && /Błędne|Wrong/.test(wrong) && api.passwords.list().some((x) => x.username === 'anna@example.com') && JSON.stringify(api.bookmarks.get()).includes('pl.wikipedia.org'));
     note('profileCards', api.cards.list().map((c) => c.last4));
     note('profilePasswordValue', annaBack ? (await api.passwords.reveal(annaBack.id)) === 'Test-Haslo-1' : false);
     w.closeTab(w.active);
@@ -1035,12 +1036,13 @@ z.close()`, zipPath]);
     await w.active.view.webContents.executeJavaScript("document.getElementById('privacy').scrollIntoView()");
     await shot(w, '39-settings-shield');
     }
-    await require('./window_checks')(api, { wait, note, shot, loaded });
+    // frames, pages, tabs, windows ... have drivers of their own: tests/run-all.sh runs every part one after another
     note('ok', true);
   } catch (e) {
     note('error', String(e && e.stack || e));
   } finally {
     fs.writeFileSync(path.join(OUT, 'result.json'), JSON.stringify(log, null, 1));
+    app.on('quit', () => process.kill(process.pid, 'SIGKILL'));   // see alone.js
     app.quit();
   }
 };

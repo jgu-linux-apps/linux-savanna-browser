@@ -1,0 +1,20 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'">
+<title>…</title>
+<link rel="stylesheet" href="pages.css">
+<link rel="stylesheet" href="error.css">
+</head>
+<body>
+<div class="box card">
+  <svg viewBox="0 0 24 24" class="big warn"><rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M9 10.5l-1.5 1.5M7.5 10.5L9 12M16.5 10.5L15 12M15 10.5l1.5 1.5M9 16c1.8-1.6 4.2-1.6 6 0"/></svg>
+  <h1 data-s="crashTitle"></h1>
+  <p id="text" class="muted"></p>
+  <div class="acts"><button id="retry" class="btn primary" data-s="crashReload"></button><button id="close" class="btn" data-s="crashClose"></button></div>
+</div>
+<script src="common.js"></script>
+<script src="crash.js"></script>
+</body>
+</html>

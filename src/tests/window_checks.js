@@ -113,5 +113,6 @@ module.exports = async (api, ctx) => {
     note('ok', true);
   } catch (e) { note('error', String(e && e.stack || e)); }
   fs.writeFileSync(path.join(OUT, 'result.json'), JSON.stringify(log, null, 1));
+  app.on('quit', () => process.kill(process.pid, 'SIGKILL'));   // see alone.js
   app.quit();
 };

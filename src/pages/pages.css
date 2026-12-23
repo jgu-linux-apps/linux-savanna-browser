@@ -11,7 +11,7 @@
     --bg: radial-gradient(ellipse at 12% -5%, rgba(34, 211, 238, .16), transparent 55%), radial-gradient(ellipse at 100% 105%, rgba(168, 85, 247, .20), transparent 55%), #0c0e1a;
     --bg-solid: #0c0e1a; --fg: #ecebff; --fg2: rgba(236, 235, 255, .64); --fg3: rgba(236, 235, 255, .38);
     --card: rgba(255, 255, 255, .05); --card-solid: #161a2e; --line: rgba(255, 255, 255, .08); --hover: rgba(255, 255, 255, .06);
-    --accent: #a855f7; --accent2: #22d3ee; --accent-soft: rgba(168, 85, 247, .22); --good: #34d399;
+    --accent: #a855f7; --accent2: #22d3ee; --accent-soft: rgba(168, 85, 247, .22); --good: #34d399; --danger: #ff7d9f;
     --shadow: 0 10px 30px rgba(0, 0, 0, .35); color-scheme: dark;
   }
 }

@@ -15,7 +15,10 @@ fi
 T=${SAVANNA_TMP:-/tmp/claude-1000/savanna-ui}
 RUN=/tmp/claude-1000/svr
 rm -rf "$T" "$RUN"; mkdir -p "$T"/{home,config,data,cache,out,profile} "$RUN"; chmod 700 "$RUN"
+[ -n "$SAVANNA_SEED" ] && cp -r "$SAVANNA_SEED"/. "$T/profile/"   # data prepared by a test
 export HOME=$T/home XDG_CONFIG_HOME=$T/config XDG_DATA_HOME=$T/data XDG_CACHE_HOME=$T/cache XDG_RUNTIME_DIR=$RUN GSETTINGS_BACKEND=keyfile
+export SAVANNA_RCLONE=$ROOT/src/tests/fixtures/rclone-fake SAVANNA_GDRIVE_MOCK=$T/gdrive-mock   # fake Google Drive (tests only)
+mkdir -p "$T/gdrive-mock"
 export SAVANNA_ICLOUD_MOCK=$T/icloud-mock SAVANNA_ICLOUD_PYTHON=/usr/bin/python3   # fake iCloud Drive (tests only)
 export SAVANNA_TEST_PLAINVAULT=1 SAVANNA_TEST_KEYRING_PW=fake-keyring-secret   # fake vault key + fake browser key (tests only)
 # translator: offline Bergamot models (de-en, en-pl) cached outside git; the translator checks are skipped without them

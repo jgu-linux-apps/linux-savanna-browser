@@ -15,13 +15,9 @@
   <div class="card box" id="icbox">
     <div class="muted" data-s="icIntro"></div>
     <div id="ic-na" class="err small" data-s="icNeedsPhotos" hidden></div>
-    <div id="ic-login" hidden>
-      <div class="row2"><input id="ic-id" type="text" data-ph="icAppleId" autocomplete="username"><input id="ic-pw" type="password" data-ph="icPassword" autocomplete="off"><button id="ic-connect" class="btn primary" data-s="icConnect">Connect</button></div>
-      <div class="muted small" data-s="icPwHint"></div>
-    </div>
-    <div id="ic-2fa" hidden><div class="row2"><input id="ic-code" type="text" inputmode="numeric" maxlength="6" data-ph="icCode"><button id="ic-verify" class="btn primary" data-s="icVerify">OK</button></div></div>
+    <div id="ic-login" class="row2" hidden><span class="who" data-s="icNotYet"></span><button id="ic-connect" class="btn primary" data-s="bkConnect">Connect…</button></div>
     <div id="ic-ready" hidden>
-      <div class="row2"><span id="ic-who" class="who"></span><button id="ic-check" class="btn" data-s="icCheck">Check</button><button id="ic-logout" class="btn" data-s="icLogout">Log out</button></div>
+      <div class="row2"><span id="ic-who" class="who"></span><button id="ic-check" class="btn" data-s="icCheck">Check</button></div>
       <label><input type="checkbox" id="ic-auto"> <span data-s="icAuto"></span></label>
       <div id="ic-files"></div>
     </div>

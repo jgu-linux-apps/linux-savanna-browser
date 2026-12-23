@@ -1,0 +1,26 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: savanna:">
+<title>Extensions</title>
+<link rel="stylesheet" href="pages.css">
+<link rel="stylesheet" href="history.css">
+<link rel="stylesheet" href="extensions.css">
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <h1 data-s="exTitle">Extensions</h1>
+  </div>
+  <p class="muted" data-s="exIntro"></p>
+  <div class="addx"><input id="link" type="text" data-ph="exLink" spellcheck="false"><button id="add" class="btn primary" data-s="exAdd"></button></div>
+  <div class="addx"><button id="file" class="btn" data-s="exFile"></button><button id="folder" class="btn" data-s="exFolder"></button><button id="shop" class="btn" data-s="exStore"></button><button id="update" class="btn" data-s="exUpdate"></button></div>
+  <div id="msg" class="small" role="status"></div>
+  <div id="ask" class="card" hidden></div>
+  <div id="list"></div>
+</div>
+<script src="common.js"></script>
+<script src="extensions.js"></script>
+</body>
+</html>

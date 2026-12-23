@@ -15,8 +15,6 @@
 .ft { font-weight: 600; }
 .warnl { color: #b45309; }
 @media (prefers-color-scheme: dark) { .warnl { color: #f59e0b; } }
-#p-off, #p-on, #r-unlock, #r-choose { display: flex; flex-direction: column; gap: 10px; }
-#p-off[hidden], #p-on[hidden], #r-unlock[hidden], #r-choose[hidden] { display: none; }
 .setting .btns { display: flex; gap: 8px; flex: none; }
 #dldir .hint { word-break: break-all; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; max-width: 60%; }
@@ -25,3 +23,8 @@
 .chip button:hover { background: var(--accent-soft); color: var(--fg); }
 .keyrow { display: flex; gap: 8px; align-items: center; flex: none; }
 .keyrow input { width: 240px; }
+
+.dotc { width: 14px; height: 14px; border-radius: 50%; flex: none; border: 0; padding: 0; background: var(--gc, var(--line)); }
+.c-blue { --gc: #2f6fed; } .c-purple { --gc: #7a4de8; } .c-pink { --gc: #cf2f7f; } .c-red { --gc: #d0342c; } .c-orange { --gc: #f0913a; } .c-yellow { --gc: #f2c230; } .c-green { --gc: #1c7f4d; } .c-cyan { --gc: #35c3dd; } .c-grey { --gc: #667085; }
+.setting .addrow { display: flex; gap: 8px; flex: 1; flex-wrap: wrap; } .addrow input { flex: 1 1 130px; min-width: 0; } .addrow input.wide { flex: 3 1 240px; } .addrow input.short { flex: 0 1 90px; }
+.setting .rowmsg { color: var(--danger); font-size: 12.5px; flex-basis: 100%; } .rowmsg:empty { display: none; }

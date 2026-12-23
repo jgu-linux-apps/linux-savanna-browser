@@ -1,0 +1,21 @@
+'use strict';
+// node tests/reading_test.js - the reading list and the pure parts of the reader and the page pictures
+const assert = require('assert'), Module = require('module'), path = require('path');
+const files = { 'reading.json': [{ url: 'https://a.example/x', title: 'X', added: 1, read: true }, { url: 'javascript:alert(1)', title: 'bad' }] };
+const load = Module._load;
+Module._load = (id, ...a) => id === './store' ? { readJSON: (n, d) => files[n] || d, saveSoon: (n, fn) => { files[n] = JSON.parse(JSON.stringify(fn())); } } : id === 'electron' ? { nativeImage: {} } : load(id, ...a);
+const r = require(path.join(__dirname, '..', 'readingList.js'));
+assert.strictEqual(r.list().length, 1);
+assert.strictEqual(r.add('savanna://settings/', 'no'), null);
+r.add('https://b.example/art', 'Drugi artykuł'); assert.strictEqual(r.unread(), 1);
+r.add('https://a.example/x#part', ''); assert.deepStrictEqual(r.list().map((x) => [x.title, x.read]), [['X', false], ['Drugi artykuł', false]]);
+assert.strictEqual(r.list('drugi b.ex').length, 1); assert.strictEqual(r.list('nic').length, 0);
+r.setRead('https://b.example/art/'); assert.strictEqual(r.unread(), 1); assert(files['reading.json'][1].read);
+assert(r.remove('https://a.example/x')); assert(!r.has('https://a.example/x')); assert(!r.remove('https://nope.example/'));
+const { stack } = require(path.join(__dirname, '..', 'capture.js'));
+const s = stack([{ width: 2, height: 1, data: Buffer.alloc(8, 1) }, { width: 2, height: 2, data: Buffer.alloc(16, 2) }]);
+assert.deepStrictEqual([s.width, s.height, s.data.length, s.data[7], s.data[8]], [2, 3, 24, 1, 2]);
+const { clean } = require(path.join(__dirname, '..', 'reader.js'));
+assert.deepStrictEqual(clean({ theme: 'x', size: 99, font: 'sans' }), { theme: 'auto', font: 'sans', size: 32, width: 'normal' });
+assert.deepStrictEqual(clean(null), { theme: 'auto', font: 'serif', size: 19, width: 'normal' });
+console.log('reading_test ok');

@@ -1,22 +1,28 @@
 'use strict';
-// Runs in every frame of every web page (sandboxed, isolated world).
+// Runs in every frame of every web page (sandboxed, isolated world). Frames inside a page get the privacy patches and the
+// logins; dark mode, media deferral, cards, hidden items and the translator belong to the page itself (isTop).
 // 1) Privacy patches in the page's main world: Global Privacy Control and fingerprinting noise.
 // 2) A small API for Savanna's own pages (savanna://...), and only for them.
 const { contextBridge, ipcRenderer, webFrame } = require('electron');
 
+const isTop = window.top === window;
 let cfg = {};
 try { cfg = ipcRenderer.sendSync('page:config') || {}; } catch {}
 
 function protect(cfg) {
-  try {
+  const isNative = (fn) => /\[native code\]/.test(Function.prototype.toString.call(fn));
+  const patch = (W) => { try {
+    // once per window: the noise flips bits, a second layer with the same seed would undo the first
+    if (cfg.fp && !isNative(W.HTMLCanvasElement.prototype.toDataURL)) return;
     if (cfg.gpc) {
-      Object.defineProperty(Navigator.prototype, 'globalPrivacyControl', { get: () => true, configurable: true });
+      Object.defineProperty(W.Navigator.prototype, 'globalPrivacyControl', { get: () => true, configurable: true });
     }
+    if (cfg.inner) innerFrames(W);
     if (!cfg.fp) return;
     // Seeded PRNG: stable for one site during one browser run, different between sites and runs.
     let s = cfg.seed >>> 0 || 1;
     const rnd = () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; };
-    const nav = Navigator.prototype;
+    const nav = W.Navigator.prototype;
     const hc = 4 + (cfg.seed % 2) * 4;
     Object.defineProperty(nav, 'hardwareConcurrency', { get: () => hc, configurable: true });
     Object.defineProperty(nav, 'deviceMemory', { get: () => 8, configurable: true });
@@ -25,18 +31,18 @@ function protect(cfg) {
       const step = 97 + Math.floor(rnd() * 31);
       for (let i = Math.floor(rnd() * step) * 4; i < data.length; i += step * 4) data[i] ^= 1;
     };
-    const C2D = CanvasRenderingContext2D.prototype;
+    const C2D = W.CanvasRenderingContext2D.prototype;
     const getImageData = C2D.getImageData;
     C2D.getImageData = function (...a) {
       const img = getImageData.apply(this, a);
       try { noise(img.data); } catch {}
       return img;
     };
-    const HCE = HTMLCanvasElement.prototype;
+    const HCE = W.HTMLCanvasElement.prototype;
     const noisyCopy = (canvas) => {
       const w = canvas.width, h = canvas.height;
       if (!w || !h || w * h > 4e6) return null;
-      const c = document.createElement('canvas');
+      const c = W.document.createElement('canvas');
       c.width = w; c.height = h;
       const ctx = c.getContext('2d');
       ctx.drawImage(canvas, 0, 0);
@@ -54,10 +60,10 @@ function protect(cfg) {
       try { const c = noisyCopy(this); if (c) return toBlob.apply(c, a); } catch {}
       return toBlob.apply(this, a);
     };
-    if (window.AudioBuffer) {
+    if (W.AudioBuffer) {
       const seen = new WeakSet();
-      const gcd = AudioBuffer.prototype.getChannelData;
-      AudioBuffer.prototype.getChannelData = function (...a) {
+      const gcd = W.AudioBuffer.prototype.getChannelData;
+      W.AudioBuffer.prototype.getChannelData = function (...a) {
         const d = gcd.apply(this, a);
         if (!seen.has(d)) {
           seen.add(d);
@@ -66,18 +72,30 @@ function protect(cfg) {
         return d;
       };
     }
-    if (window.AnalyserNode) {
-      const gf = AnalyserNode.prototype.getFloatFrequencyData;
-      AnalyserNode.prototype.getFloatFrequencyData = function (arr) {
+    if (W.AnalyserNode) {
+      const gf = W.AnalyserNode.prototype.getFloatFrequencyData;
+      W.AnalyserNode.prototype.getFloatFrequencyData = function (arr) {
         gf.call(this, arr);
         for (let i = 0; i < arr.length; i += 10) arr[i] += (rnd() - 0.5) * 1e-4;
       };
     }
-  } catch { /* never break the page */ }
+  } catch { /* never break the page */ } };
+  // Empty frames (about:blank) never run this file, and scripts make them just to borrow clean functions. The page that
+  // holds them patches them when a script reaches for the frame's window. Never touch a frame before that: Chromium
+  // then keeps its first, empty window for the page it loads next, and this file (logins) does not run in it.
+  // Not covered: window[0] / frames[0], which cannot be intercepted.
+  function innerFrames(W) {
+    const P = W.HTMLIFrameElement.prototype;
+    const reach = (w) => { try { if (w && w.location.protocol === 'about:') patch(w); } catch { /* another site's frame */ } };
+    const winOf = Object.getOwnPropertyDescriptor(P, 'contentWindow'), docOf = Object.getOwnPropertyDescriptor(P, 'contentDocument');
+    Object.defineProperty(P, 'contentWindow', { ...winOf, get() { const w = winOf.get.call(this); reach(w); return w; } });
+    Object.defineProperty(P, 'contentDocument', { ...docOf, get() { const d = docOf.get.call(this); if (d) reach(d.defaultView); return d; } });
+  }
+  patch(window);
 }
 
 // Media in a never-shown background tab waits until the tab is first shown (Chrome does this; Electron does not).
-if (cfg.shown === false && /^https?:$/.test(location.protocol)) {
+if (isTop && cfg.shown === false && /^https?:$/.test(location.protocol)) {
   const deferMedia = () => {
     const P = HTMLMediaElement.prototype, play = P.play;
     let shown = false;
@@ -126,21 +144,52 @@ if (cfg.gpc || cfg.fp) {
   } catch {}
 }
 
+// text typed by the user: such a tab is never put to sleep (main.js, maySleep)
+if (/^https?:$/.test(location.protocol)) {
+  const typed = (e) => { if (!e.isTrusted) return; removeEventListener('input', typed, true); ipcRenderer.send('page:dirty'); };
+  addEventListener('input', typed, true);
+}
+
+// Electron answers "denied" for a permission nobody has decided about yet, and pages then never ask (web chats: no
+// notifications). Show such permissions as undecided, as in any other browser. `kinds`: what is still open for this site.
+if (cfg.ask) {
+  const permState = (kinds) => { try {
+    let open = new Set(kinds);
+    window.addEventListener('savanna-perms', (e) => { try { open = new Set(JSON.parse(e.detail)); } catch {} });
+    if (window.Notification) {
+      const d = Object.getOwnPropertyDescriptor(Notification, 'permission');
+      if (d && d.get) Object.defineProperty(Notification, 'permission', { ...d, get() { const v = d.get.call(this); return v === 'denied' && open.has('notifications') ? 'default' : v; } });
+    }
+    if (window.Permissions) {
+      const query = Permissions.prototype.query, state = Object.getOwnPropertyDescriptor(PermissionStatus.prototype, 'state');
+      Permissions.prototype.query = async function (what) {
+        const s = await query.call(this, what), kind = what && what.name;
+        if (['camera', 'microphone', 'geolocation', 'notifications', 'clipboard-read'].includes(kind)) {
+          Object.defineProperty(s, 'state', { configurable: true, get: () => { const v = state.get.call(s); return v === 'denied' && open.has(kind) ? 'prompt' : v; } });
+        }
+        return s;
+      };
+    }
+  } catch { /* never break the page */ } };
+  try { if (contextBridge.executeInMainWorld) contextBridge.executeInMainWorld({ func: permState, args: [cfg.ask] }); } catch {}
+  ipcRenderer.on('savanna:perms', (_e, kinds) => window.dispatchEvent(new CustomEvent('savanna-perms', { detail: JSON.stringify(kinds) })));
+}
+
 if (location.protocol === 'savanna:' && window.top === window) {
   const call = (name, ...args) => ipcRenderer.invoke('page:' + name, ...args);
   contextBridge.exposeInMainWorld('savanna', {
     strings: () => call('strings'),
     call,
     on: (channel, fn) => {
-      if (!['bookmarks-changed', 'settings-changed', 'stats-changed', 'update-changed', 'passwords-changed', 'cards-changed', 'history-changed', 'downloads-changed'].includes(channel)) return;
+      if (!['bookmarks-changed', 'settings-changed', 'stats-changed', 'update-changed', 'passwords-changed', 'cards-changed', 'history-changed', 'downloads-changed', 'reading-changed', 'extensions-changed'].includes(channel)) return;
       ipcRenderer.on('page:' + channel, (_e, ...a) => fn(...a));
     },
   });
 }
 
 // ---------------------------------------------------------------- dark mode for web pages (Dark Reader, MIT)
-// Pages with their own dark theme are left alone; the rest get Dark Reader's dynamic theme.
-if (/^https?:$/.test(location.protocol)) {
+// Pages with their own dark theme are left alone; the rest get Dark Reader's dynamic theme. Frames: see frameScheme.js.
+if (isTop && /^https?:$/.test(location.protocol)) {
   let DR = null, enabled = false, anti = null, native = false;
   const THEME = { mode: 1, brightness: 100, contrast: 95, sepia: 0, darkSchemeBackgroundColor: '#14161f', darkSchemeTextColor: '#e6e4f0' };
   const load = () => {
@@ -299,6 +348,12 @@ if (/^https?:$/.test(location.protocol)) {
 if (/^https?:$/.test(location.protocol) && cfg.pw) {
   const wired = new WeakSet();
   let box = null, boxFor = null, hideTimer = null, lastOffer = 0;
+  // a frame may focus its own field while you are busy elsewhere on the page: no lists there until you are in it
+  let touched = false;   // the first click arrives a moment before the frame counts as focused
+  if (!isTop) for (const ev of ['mousedown', 'keydown']) window.addEventListener(ev, (e) => { if (e.isTrusted) touched = true; }, true);
+  const inUse = () => isTop || touched || document.hasFocus();
+  // under the field; in a low frame, where that would be cut off, above it or as low as it fits
+  const topFor = (r, h) => (isTop || r.bottom + 3 + h <= innerHeight ? r.bottom + 3 : r.top - 3 - h >= 0 ? r.top - 3 - h : Math.max(0, innerHeight - h));
   const visible = (el) => el && el.offsetWidth > 0 && el.offsetHeight > 0 && getComputedStyle(el).visibility !== 'hidden';
   const isUserInput = (x) => x.tagName === 'INPUT' && ['text', 'email', 'tel', ''].includes(x.type) && !x.readOnly && !x.disabled;
   const userFieldFor = (pw) => {
@@ -392,10 +447,14 @@ if (/^https?:$/.test(location.protocol) && cfg.pw) {
       box.style.setProperty('left', want.left + (want.left - got.left) + 'px', 'important');
       box.style.setProperty('top', want.top + (want.top - got.top) + 'px', 'important');
     }
+    if (!isTop) {
+      const h = box.getBoundingClientRect().height, y = topFor(r, h);
+      if (y !== want.top) box.style.setProperty('top', parseFloat(box.style.top) + y - want.top + 'px', 'important');
+    }
     boxFor = field;
   };
   const show = async (field, userEl, pwEl) => {
-    if (Date.now() < suppressUntil) return;
+    if (Date.now() < suppressUntil || !inUse()) return;
     if (pwEl && !visiblePw(pwEl)) pwEl = null;                           // hidden helper field (e.g. Google step 1)
     if (pwEl && (/new-password/.test(pwEl.autocomplete || '') || (field === pwEl && isNewPw(pwEl)))) return;   // sign-up / change-password form
     if (pwEl && pwEl.value && field === pwEl) return;                    // already filled
@@ -451,6 +510,7 @@ if (/^https?:$/.test(location.protocol) && cfg.pw) {
   const offer = (scope) => {
     const fields = [...(scope || document).querySelectorAll('input[type=password]')].filter((p) => p.value);
     if (!fields.length || Date.now() - lastOffer < 1500) return;
+    if (!isTop && !navigator.userActivation.hasBeenActive) return;   // a script in a frame cannot raise the question by itself
     const pw = fields[0];
     const u = userFieldFor(pw);
     lastOffer = Date.now();
@@ -494,6 +554,7 @@ if (/^https?:$/.test(location.protocol) && cfg.pw) {
     for (const [k, v] of Object.entries({ position: 'fixed', display: 'block', margin: '0', padding: '0', border: '0', 'z-index': '2147483647',
       width: w + 'px', left: Math.max(4, Math.min(r.left, innerWidth - w - 4)) + 'px', top: r.bottom + 3 + 'px' })) mini.style.setProperty(k, v, 'important');
     (field.form || field.parentElement || document.documentElement).appendChild(mini);
+    if (!isTop) mini.style.setProperty('top', topFor(r, mini.getBoundingClientRect().height) + 'px', 'important');
     miniFor = field;
   };
   document.addEventListener('mousedown', (e) => { if (mini && e.target !== mini && !mini.contains(e.target)) hideMini(); }, true);
@@ -518,7 +579,7 @@ if (/^https?:$/.test(location.protocol) && cfg.pw) {
     return fresh.length === 3 ? fresh.slice(1) : fresh;   // current + new + repeat
   };
   const offerStrong = async (pw) => {
-    if (pw.value || miniFor === pw || !isNewPw(pw) || Date.now() < suppressUntil) return;
+    if (pw.value || miniFor === pw || !isNewPw(pw) || Date.now() < suppressUntil || !inUse()) return;
     let gen = null;
     try { gen = await ipcRenderer.invoke('page:pwGenerate'); } catch {}
     if (!gen || document.activeElement !== pw || pw.value) return;
@@ -556,7 +617,7 @@ if (/^https?:$/.test(location.protocol) && cfg.pw) {
     setValue(field, code); glow(field);
   };
   const offerOtp = async (field) => {
-    if (field.value || miniFor === field) return;
+    if (field.value || miniFor === field || !inUse()) return;
     let list = [];
     try { list = await ipcRenderer.invoke('page:otpQuery'); } catch {}
     if (!list.length || document.activeElement !== field || field.value) return;
@@ -587,7 +648,7 @@ if (/^https?:$/.test(location.protocol) && cfg.pw) {
 // ---------------------------------------------------------------- payment cards: autofill on card forms
 // Only in secure contexts (https/localhost) and only in fields that say they are card fields. The card number comes
 // from the main process after a real click on our list and the system password; the CVV is never filled.
-if (window.isSecureContext && /^https?:$/.test(location.protocol)) {
+if (isTop && window.isSecureContext && /^https?:$/.test(location.protocol)) {
   const ac = (x) => (x.getAttribute('autocomplete') || '').toLowerCase();
   const key = (x) => `${x.name || ''} ${x.id || ''} ${x.getAttribute('placeholder') || ''} ${x.getAttribute('aria-label') || ''}`.toLowerCase();
   const isNum = (x) => x.tagName === 'INPUT' && (/cc-number/.test(ac(x)) || (/^(text|tel|number|)$/.test(x.type) && /card.?num|cc.?num|cardnumber|numer.?karty|kartennummer/.test(key(x))));

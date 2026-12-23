@@ -4,20 +4,28 @@
    and one sandboxed WebContentsView per tab. Savanna's own pages live under savanna://. */
 const {
   app, BaseWindow, WebContentsView, session, protocol, ipcMain, Menu, nativeTheme, clipboard,
-  shell, dialog, net, Notification, desktopCapturer, screen, webFrameMain,
+  shell, dialog, net, Notification, desktopCapturer, screen, webFrameMain, webContents,
 } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { pathToFileURL } = require('url');
 
+// Which Savanna is this: the default one, a profile or a site opened as an app? The data folder has to be chosen before
+// anything reads from it (instances.js).
+const instances = require('./instances');
+const INST = instances.identify(process.argv, process.env.SAVANNA_PROFILE ? path.resolve(process.env.SAVANNA_PROFILE) : app.getPath('userData'));
+if (INST.kind !== 'main' || process.env.SAVANNA_PROFILE) { fs.mkdirSync(INST.dir, { recursive: true, mode: 0o700 }); app.setPath('userData', INST.dir); app.setPath('sessionData', INST.dir); }
+if (INST.kind !== 'main') instances.shareCdm(INST.root, INST.dir);
+if (INST.kind === 'app') { process.env.CHROME_DESKTOP = instances.desktopId(INST.id) + '.desktop'; if (app.setDesktopName) app.setDesktopName(process.env.CHROME_DESKTOP); }   // a dock icon of its own
+
 const pkg = require('./package.json');
 const store = require('./store');
-const { settings, set: setSettings, SEARCH, onChange: onSettings } = require('./settings');
+const { settings, set: setSettings, SEARCH, engines, searchUrl, onChange: onSettings } = require('./settings');
 const i18n = require('./i18n');
 const { t } = i18n;
 const shield = require('./shield');
-const { isPaymentPage } = require('./shieldSafe');
+const { leaveFrameAlone, isPaymentPage } = require('./shieldSafe');
 const { joinFrame, syncFrames } = require('./frameScheme');
 const bookmarks = require('./bookmarks');
 const importers = require('./importers');
@@ -29,11 +37,22 @@ const safariExport = require('./safariExport');
 const icloud = require('./icloud');
 const profile = require('./profile');
 const keyring = require('./keyring');
+if (INST.id) keyring.setSpace(INST.kind[0] + INST.id);
 const pwtools = require('./pwtools');
 const translator = require('./translate');
+const { originOf, kindsOf, Perms } = require('./sites');
+const tabGroups = require('./tabGroups');
+const reader = require('./reader');
+const readingList = require('./readingList');
+const capture = require('./capture');
+const extensions = require('./extensions');
+const speech = require('./speech');
+const gdrive = require('./gdrive');
+const places = require('./backupPlaces');
+const speak = require('./speak');
 
 const NEWTAB = 'savanna://newtab/';
-const PAGES = ['newtab', 'history', 'downloads', 'phishing', 'bookmarks', 'settings', 'passwords', 'cards', 'iphone', 'https-error', 'error'];
+const PAGES = ['newtab', 'history', 'downloads', 'phishing', 'bookmarks', 'settings', 'passwords', 'cards', 'iphone', 'backup', 'https-error', 'error', 'crash', 'reading', 'tasks', 'extensions'];
 const SEED = crypto.randomBytes(4).readUInt32LE(0);
 const asset = (f) => path.join(__dirname, 'assets', f);
 
@@ -41,7 +60,7 @@ protocol.registerSchemesAsPrivileged([
   { scheme: 'savanna', privileges: { standard: true, secure: true, supportFetchAPI: true } },
 ]);
 app.setName('linux-savanna-browser');
-if (process.env.SAVANNA_PROFILE) app.setPath('userData', path.resolve(process.env.SAVANNA_PROFILE));   // tests / separate profiles
+app.enableSandbox();   // every page process, without exception; service workers of extensions need it to get extApi.js
 app.commandLine.appendSwitch('enable-features', 'WebRTCPipeWireCapturer');
 // Chrome-like user agent: no "Electron" or app token, so sites treat Savanna as a normal Chromium browser.
 const NATIVE_UA = app.userAgentFallback;   // Electron's own UA, used unmodified on Google sign-in (see shield.js)
@@ -54,10 +73,14 @@ if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 const history = new Map(Object.entries(store.readJSON('history.json', {})));  // url -> {t: title, v: visits, l: last}
 const saveHistory = () => store.saveSoon('history.json', () => Object.fromEntries(history), 3000);
 const stats = Object.assign({ total: 0, since: Date.now() }, store.readJSON('stats.json', {}));
-const permissions = store.readJSON('permissions.json', {});  // "origin|perm" -> true/false
+// what sites may do; private windows start without any decisions and keep theirs only while they are open
+const savePerms = () => store.saveSoon('permissions.json', () => perms.data);
+const perms = new Perms(store.readJSON('permissions.json', {}), (o) => { savePerms(); permsChanged(perms, o); });
+const permsBySession = new WeakMap();
+const permsFor = (ses) => permsBySession.get(ses) || perms;
 const hiddenItems = store.readJSON('hidden.json', {});        // host -> CSS selectors of items you hid (Distraction Control)
 const saveHidden = () => store.saveSoon('hidden.json', () => hiddenItems);
-const closedTabs = [];
+const closedTabs = [];   // {url, title, nav, pinned, stack, fav}, newest last
 let drmReady = false;
 
 function addHistory(url, title) {
@@ -91,7 +114,7 @@ function resolveInput(text) {
       if (looksHost) return (isLocalLike(host) ? 'http://' : 'https://') + s;
     }
   }
-  return SEARCH[settings.search].url.replace('%s', encodeURIComponent(s));
+  return searchUrl(s);
 }
 
 const internal = (url) => typeof url === 'string' && url.startsWith('savanna://');
@@ -104,12 +127,34 @@ const fromPage = (e) => {
 const liveWc = (tab) => { const wc = tab && tab.view && tab.view.webContents; return wc && !wc.isDestroyed() ? wc : null; };
 
 function displayUrl(tab) {
+  if (tab.sleep) return tab.sleep.url.startsWith(NEWTAB) ? '' : tab.sleep.url;
   const wc = liveWc(tab);
   if (!wc) return '';
   const u = wc.getURL();
-  if (tab.errorFor && (u.startsWith('savanna://error') || u.startsWith('savanna://https-error'))) return tab.errorFor;
+  if (tab.errorFor && (u.startsWith('savanna://error') || u.startsWith('savanna://https-error') || u.startsWith('savanna://crash'))) return tab.errorFor;
   if (u.startsWith(NEWTAB) || u === 'about:blank') return '';
   return u;
+}
+
+// Back/forward list of a tab, for "reopen closed tab", the saved session and sleeping tabs. `full` keeps the page state
+// (scroll position, form fields) and is only ever held in memory.
+function navOf(tab, full = false) {
+  if (tab.sleep) return tab.sleep.nav;
+  const wc = liveWc(tab);
+  if (!wc || tab.errorFor) return null;
+  try {
+    const h = wc.navigationHistory, at = h.getActiveIndex();
+    const all = h.getAllEntries().map((e, i) => ({ e, i })).filter(({ e }) => /^(https?|savanna):/.test(e.url) && !/^savanna:\/\/(error|https-error|crash|phishing)/.test(e.url)).slice(-20);
+    const index = all.findIndex(({ i }) => i === at);
+    if (index < 0) return null;
+    return { index, entries: all.map(({ e }) => (full ? e : { url: e.url, title: String(e.title || '').slice(0, 200) })) };
+  } catch { return null; }
+}
+const slimNav = (nav) => nav && { index: nav.index, entries: nav.entries.map((e) => ({ url: e.url, title: e.title })) };
+function loadTab(tab, url, nav) {
+  const wc = tab.view.webContents;
+  const ok = nav && Array.isArray(nav.entries) && nav.entries.length > 1 && nav.entries[nav.index] && nav.entries[nav.index].url === url && nav.entries.every((e) => e && /^(https?|savanna):/.test(e.url));
+  (ok ? wc.navigationHistory.restore({ entries: nav.entries, index: nav.index }) : wc.loadURL(url)).catch(() => {});
 }
 
 // favicons are fetched by the tab's own session (shield + cookie rules apply) and passed to the UI as data URLs
@@ -158,40 +203,60 @@ function setupSession(ses, isPrivate) {
   shield.attach(ses);
 
   const AUTO_ALLOW = new Set(['fullscreen', 'pointerLock', 'clipboard-sanitized-write', 'mediaKeySystem', 'speaker-selection', 'keyboardLock']);
-  const ASK = new Set(['media', 'geolocation', 'notifications', 'clipboard-read', 'midi', 'midiSysex', 'openExternal', 'display-capture']);
-  ses.setPermissionCheckHandler((wc, permission, origin) => {
+  if (isPrivate) { const own = new Perms({}, (o) => permsChanged(own, o)); permsBySession.set(ses, own); }
+  const p = permsFor(ses);
+  // Decisions belong to the site in the address bar, also when one of its frames asks (like Chrome); whether a frame may
+  // ask at all is up to the page (allow="camera"). Notifications: never for a frame of another site.
+  ses.setPermissionCheckHandler((wc, permission, origin, details = {}) => {
     if (AUTO_ALLOW.has(permission)) return true;
-    if (internal(origin)) return false;
-    const key = `${origin}|${permission}`;
-    return permissions[key] === true;
+    const frame = originOf(origin);
+    const top = originOf(details.embeddingOrigin) || (details.isMainFrame === false && wc && !wc.isDestroyed() ? originOf(wc.getURL()) : '') || frame;
+    if (!frame || (permission === 'notifications' && top !== frame)) return false;
+    return p.allowed(top, kindsOf(permission, details));
   });
-  ses.setPermissionRequestHandler(async (wc, permission, callback, details) => {
+  ses.setPermissionRequestHandler(async (wc, permission, callback, details = {}) => {
     if (AUTO_ALLOW.has(permission)) return callback(true);
-    const url = (details && (details.requestingUrl || details.securityOrigin)) || (wc && wc.getURL()) || '';
-    if (internal(url) || !ASK.has(permission)) return callback(false);
-    let origin; try { origin = new URL(url).origin; } catch { return callback(false); }
-    const key = `${origin}|${permission}`;
-    if (key in permissions) return callback(permissions[key]);
-    const win = wc && winOf(wc);
-    const what = t('perm_' + permission) || t('perm_other', permission);
-    const r = await dialog.showMessageBox(win ? win.base : undefined, {
-      type: 'question', buttons: [t('permDeny'), t('permAllow')], defaultId: 0, cancelId: 0,
-      message: t('permAsk', new URL(origin).host), detail: what,
-      checkboxLabel: isPrivate ? undefined : t('permRemember'), checkboxChecked: false,
-    });
-    const ok = r.response === 1;
-    if (r.checkboxChecked && !isPrivate) {
-      permissions[key] = ok;
-      store.saveSoon('permissions.json', () => permissions);
-    }
+    const kinds = kindsOf(permission, details);
+    const frame = originOf(details.requestingUrl || details.securityOrigin || (wc && wc.getURL()));
+    const top = details.isMainFrame === false && wc ? originOf(wc.getURL()) : frame;
+    if (!frame || !top || !kinds.length || (permission === 'notifications' && top !== frame)) return callback(false);
+    if (kinds[0] === 'display-capture') return callback(p.get(top, 'display-capture') !== false);   // the picker is the question
+    const d = p.decide(top, kinds);
+    if (d === 'allow' && permission === 'media' && wc && tabOf(wc)) tabOf(wc).media = true;
+    if (d === 'allow' || d === 'block') return callback(d === 'allow');
+    const { ok, remember } = await askPermission(wc, top, d, !isPrivate);
+    const asker = wc && tabOf(wc);
+    if (ok && asker && permission === 'media') asker.media = true;   // in a call: this tab must not be put to sleep
+    if (ok || remember) for (const k of d) if (remember) p.set(top, k, ok); else p.allowForNow(top, k);
     callback(ok);
   });
-  ses.setDisplayMediaRequestHandler((req, cb) => {
-    desktopCapturer.getSources({ types: ['screen', 'window'] }).then((s) => cb(s[0] ? { video: s[0] } : {})).catch(() => cb({}));
-  }, { useSystemPicker: true });
+  ses.setDisplayMediaRequestHandler(async (req, cb) => {
+    let answer = null;
+    try { answer = await pickShare(req); } catch (e) { console.warn('[share]', e.message); }
+    try { cb(answer); } catch { /* the page went away or got its "denied" already */ }
+  });
+  // the certificate shown in the site panel; Chromium's own verdict stays (-3)
+  ses.setCertificateVerifyProc((q, done) => {
+    const c = q.certificate;
+    if (c && q.errorCode === 0) { certs.set(q.hostname, { issuer: (c.issuer && c.issuer.organizations && c.issuer.organizations[0]) || c.issuerName, until: c.validExpiry }); if (certs.size > 500) certs.delete(certs.keys().next().value); }
+    done(-3);
+  });
+  applySpelling(ses);
 
   ses.on('will-download', (_e, item, wc) => onDownload(item, wc));
   return ses;
+}
+
+const certs = new Map();   // host -> {issuer, until}
+const sessions = new Set();   // sessions of open windows (settings that apply at once: spelling)
+function applySpelling(ses) {
+  sessions.add(ses);
+  const have = ses.availableSpellCheckerLanguages;
+  const want = (settings.spellLangs.length ? settings.spellLangs : [i18n.lang() === 'pl' ? 'pl' : 'en-GB', 'en-US']).filter((x) => have.includes(x));
+  try {
+    ses.setSpellCheckerEnabled(settings.spell && want.length > 0);
+    if (settings.spell && want.length) ses.setSpellCheckerLanguages(want);
+  } catch (e) { console.warn('[spell]', e.message); }
 }
 
 // ---------------------------------------------------------------- downloads
@@ -278,6 +343,7 @@ function downloadsState() {
 const dock = require('./dockEntry').create({ appId: pkg.desktopName || 'linux-savanna-browser.desktop', log: (m) => console.warn('[dock]', m) });
 let dockPulse = null;
 function updateDock(s) {
+  if (INST.kind !== 'main') return;   // the dock entry belongs to the default profile
   const recent = downloads.filter((d) => d.state === 'completed').slice(0, 5);
   dock.setMenu([...recent.map((d) => ({ label: d.name, click: () => dlOpen(d.id) })), ...(recent.length ? [{ type: 'separator' }] : []),
     { label: t('openDownloads'), click: openDownloadsFolder }]);
@@ -348,13 +414,17 @@ function syncDockIcon() {
 let nextTabId = 1;
 let privateCounter = 0;
 
+// what a tab opened by a page needs: Electron does not carry these over by itself, and wrapping its webContents in a view
+// resets them once more
+const CHILD_PREFS = { sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: true };
 class Win {
-  constructor({ isPrivate = false, urls = null, active = 0, bounds = null, groups = null, tabGroups = null } = {}) {
+  constructor({ isPrivate = false, urls = null, active = 0, bounds = null, groups = null, tabGroups: inGroup = null, stacks = null, tabs = null, adopt = null } = {}) {
     this.isPrivate = isPrivate;
     // Tab groups (Safari style): null = the default "Tabs" group. Only the current group's tabs are shown;
     // tabs of the other groups stay loaded in the background.
     this.groups = Array.isArray(groups) ? groups.filter((g) => g && g.id && typeof g.name === 'string').map((g) => ({ id: String(g.id), name: g.name })) : [];
     this.group = null;
+    this.stacks = tabGroups.cleanStacks(stacks);   // coloured groups inside the strip (tabGroups.js)
     this.lastInGroup = new Map();
     this.ses = setupSession(isPrivate ? session.fromPartition(`savanna-private-${++privateCounter}`) : session.fromPartition('persist:savanna'), isPrivate);
     this.tabs = [];
@@ -369,15 +439,15 @@ class Win {
     });
     if (b.maximized) this.base.maximize();
     this.chrome = new WebContentsView({
-      webPreferences: { preload: path.join(__dirname, 'uiPreload.js'), sandbox: true, contextIsolation: true, partition: 'savanna-ui', spellcheck: false },
+      webPreferences: { preload: path.join(__dirname, 'uiPreload.js'), sandbox: true, contextIsolation: true, partition: 'savanna-ui', spellcheck: false, autoplayPolicy: 'no-user-gesture-required' },   // the toolbar plays what is read aloud
     });
     this.chrome.setBackgroundColor('#00000000');
     this.base.contentView.addChildView(this.chrome);
     this.chrome.webContents.loadFile(path.join(__dirname, 'ui', 'index.html'), { query: { private: isPrivate ? '1' : '0' } });
     this.chrome.webContents.on('before-input-event', (e, input) => handleKeys(e, input, this));
     this.chrome.webContents.once('did-finish-load', () => {
-      this.ui('init', { strings: i18n.table(), private: isPrivate, version: pkg.version });
-      this.pushState(); this.ui('downloads', downloadsState()); this.ui('maximized', this.base.isMaximized());
+      this.ui('init', { strings: i18n.table(), private: isPrivate, version: pkg.version, inst: INST.kind === 'main' ? null : { kind: INST.kind, name: INST.name, color: INST.color } });
+      this.pushState(); if (this.active) showAsk(this.active); this.ui('downloads', downloadsState()); this.ui('maximized', this.base.isMaximized());
       const u = AWC(this) ? AWC(this).getURL() : '';
       if (!u || u.startsWith(NEWTAB)) this.focusAddress();
       this.base.show();
@@ -396,7 +466,7 @@ class Win {
     this.status.webContents.on('will-navigate', (e) => e.preventDefault());
     this.statusSeq = 0;
 
-    this.base.on('resize', () => { this.hideStatus(); this.layout(); });
+    this.base.on('resize', () => { extensions.closePopup(); this.hideStatus(); this.layout(); });
     for (const ev of ['maximize', 'unmaximize']) this.base.on(ev, () => { this.ui('maximized', this.base.isMaximized()); this.layout(); });
     this.base.on('enter-full-screen', () => { this.ui('fullscreen', true); this.layout(); });
     this.base.on('leave-full-screen', () => { this.htmlFs = false; this.ui('fullscreen', false); this.layout(); });
@@ -406,12 +476,16 @@ class Win {
     wins.add(this);
     lastFocused = this;
 
-    const list = urls && urls.length ? urls : [NEWTAB];
-    const known = new Set(this.groups.map((g) => g.id));
-    list.forEach((u, i) => {
-      const g = tabGroups && known.has(tabGroups[i]) ? tabGroups[i] : null;
-      this.addTab(u, { background: i !== Math.min(active, list.length - 1), group: g });
+    if (adopt) { moveTabTo(adopt, this); return; }
+    const list = urls && urls.length ? urls : [NEWTAB], front = Math.min(active, list.length - 1);
+    const known = new Set(this.groups.map((g) => g.id)), knownStacks = new Set(this.stacks.map((g) => g.id));
+    // tabs of a saved session load when they are first opened; only the one in front loads now
+    const made = list.map((u, i) => {
+      const info = (tabs && tabs[i]) || {};
+      return this.addTab(u, { background: true, quiet: true, index: i, group: inGroup && known.has(inGroup[i]) ? inGroup[i] : null, sleep: !!tabs && i !== front,
+        stack: knownStacks.has(info.stack) ? info.stack : null, pinned: !!info.pinned, nav: info.nav, title: typeof info.title === 'string' ? info.title : '', favicon: /^data:image\//.test(info.fav) ? info.fav : null });
     });
+    this.activate(made[front]);
     if (!this.active) this.activate(this.tabs[0]);
   }
 
@@ -484,22 +558,36 @@ class Win {
     this.layout();
   }
 
-  addTab(url, { background = false, index = null, webContents: wcExisting = null, webPreferences = null, group } = {}) {
+  makeView(wcExisting = null, webPreferences = null) {
     const prefs = {
       sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true,
+      nodeIntegrationInSubFrames: true,   // despite the name: runs pagePreload.js in frames too; Node stays off everywhere
       safeDialogs: true, spellcheck: true, session: this.ses, autoplayPolicy: 'document-user-activation-required',
     };
-    const view = new WebContentsView(wcExisting ? { webContents: wcExisting } : { webPreferences: Object.assign({}, webPreferences || {}, prefs) });
-    const tab = { id: nextTabId++, view, win: this, group: group === undefined ? this.group : group, title: '', favicon: null, loading: false, errorFor: null, audible: false, everShown: false };
+    const view = new WebContentsView(wcExisting ? { webContents: wcExisting, webPreferences: CHILD_PREFS } : { webPreferences: Object.assign({}, webPreferences || {}, prefs) });
     view.setBackgroundColor(BG());
     view.setVisible(false);
     this.base.contentView.addChildView(view);
     if (this.overlay) this.base.contentView.addChildView(this.chrome);
-    const at = index == null ? (this.active && !background ? this.tabs.indexOf(this.active) + 1 : this.tabs.length) : index;
+    return view;
+  }
+
+  // opener: the tab whose link this is; the new tab opens beside it and joins its coloured group
+  addTab(url, { background = false, quiet = false, index = null, webContents: wcExisting = null, webPreferences = null, group, stack = null, pinned = false, nav = null, title = '', favicon = null, sleep = false, opener = null } = {}) {
+    const view = this.makeView(wcExisting, webPreferences);
+    if (opener && !this.tabs.includes(opener)) opener = null;
+    const tab = { id: nextTabId++, view, win: this, group: group !== undefined ? group : opener ? opener.group : this.group, stack: opener ? opener.stack : stack, pinned, title, favicon, loading: false,
+      errorFor: null, audible: false, everShown: false, lastUsed: Date.now(), openedBy: opener ? opener.id : null, sleep: null };
+    let at = index;
+    if (at == null && opener) { at = this.tabs.indexOf(opener) + 1; while (this.tabs[at] && this.tabs[at].openedBy === opener.id) at++; }
+    if (at == null) at = this.active && !background ? this.tabs.indexOf(this.active) + 1 : this.tabs.length;
     this.tabs.splice(Math.min(at, this.tabs.length), 0, tab);
+    this.tabs = tabGroups.arrange(this.tabs);
     wireTab(tab);
     tab.startUrl = url || '';   // getURL() stays empty until the first load commits
-    if (url) view.webContents.loadURL(url).catch(() => {});
+    if (url && sleep) tab.sleep = { url, nav, title };
+    else if (url) loadTab(tab, url, nav);
+    if (quiet) return tab;
     if (!background || !this.active) this.activate(tab); else this.pushState();
     return tab;
   }
@@ -508,7 +596,12 @@ class Win {
     if (!tab || this.base.isDestroyed()) return;
     if (!liveWc(tab)) { if (this.tabs.includes(tab)) this.closeTab(tab); return; }
     if (this.active && this.active !== tab) { this.active.view.setVisible(false); this.hideStatus(); stopPick(this.active); }
+    if (this.active !== tab) { extensions.closePopup(); setImmediate(() => { if (!this.base.isDestroyed() && this.active === tab) extensions.onTab.activated(tab); }); }
+    if (this.active && this.active !== tab) this.active.lastUsed = Date.now();
     if (tab.group !== this.group) this.group = tab.group;
+    const fold = tab.stack && this.stacks.find((x) => x.id === tab.stack);
+    if (fold) fold.collapsed = false;
+    tab.lastUsed = Date.now();
     this.active = tab;
     this.lastInGroup.set(this.group, tab);
     tab.view.setVisible(true);
@@ -519,33 +612,53 @@ class Win {
       try { if (!wc.isDestroyed()) for (const f of wc.mainFrame.framesInSubtree) f.send('savanna:shown'); } catch {}
     }
     this.layout();
+    if (tab.sleep) { const z = tab.sleep; tab.sleep = null; tab.startUrl = z.url; loadTab(tab, z.url, z.nav); }
     const url = tab.view.webContents.getURL() || tab.startUrl || '';
     tab.wantAddress = !url || url.startsWith(NEWTAB);
     if (tab.wantAddress) this.focusAddress();
     else tab.view.webContents.focus();
     this.pushState();
     showPwPrompt(tab);
+    showAsk(tab);
+    if (!tab.thumb && this.tabs.length > 1) setTimeout(() => thumbOf(tab), 1200);
   }
 
   closeTab(tab) {
     const i = this.tabs.indexOf(tab);
     if (i < 0) return;
     const wc = liveWc(tab);
-    const url = wc ? wc.getURL() : tab.lastUrl;
-    if (!this.isPrivate && url && !url.startsWith(NEWTAB)) { closedTabs.push(url); if (closedTabs.length > 25) closedTabs.shift(); }
+    const url = wc ? displayUrl(tab) : tab.lastUrl;
+    if (!this.isPrivate && url && !url.startsWith(NEWTAB)) {
+      const st = tab.stack && this.stacks.find((x) => x.id === tab.stack);
+      closedTabs.push({ url, title: tab.title, nav: tab.closedNav || navOf(tab, true), pinned: tab.pinned, stack: st ? Object.assign({}, st) : null, fav: tab.favicon });
+      if (closedTabs.length > 50) closedTabs.shift();
+    }
+    cancelAsks(tab);
+    clearTimeout(tab.closeTimer);
+    this.dropTab(tab, i);
+    if (tab.wcId != null) { shield.resetStats(tab.wcId); extensions.onTab.removed(tab.wcId, this); }
+    if (wc) wc.close();
+  }
+
+  // takes a tab out of this window (closed, or moved to another one) and picks the next tab to show
+  dropTab(tab, i = this.tabs.indexOf(tab)) {
+    speak.tabGone(tab);
     this.tabs.splice(i, 1);
     try { this.base.contentView.removeChildView(tab.view); } catch {}
-    if (tab.wcId != null) shield.resetStats(tab.wcId);
-    if (wc) wc.close();
-    if (!this.tabs.length) { this.base.close(); return; }
+    if (!this.tabs.length) { this.active = null; setImmediate(() => { if (!this.base.isDestroyed()) this.base.close(); }); return; }
     if (this.active === tab) {
+      this.active = null;
       // stay in the same group: the neighbour in that group, or a new tab when it was the group's last one
-      const vis = this.visible();
+      const vis = this.shown();
       if (!vis.length) { this.addTab(NEWTAB); return; }
-      const after = this.tabs.slice(i).find((x) => x.group === this.group);
-      this.activate(after || vis[vis.length - 1]);
+      const near = (list) => list.find((x) => x.group === this.group && vis.includes(x) && (!tab.stack || x.stack === tab.stack));
+      const rest = this.tabs.slice(i), before = this.tabs.slice(0, i).reverse();
+      this.activate((tab.stack && (near(rest) || near(before))) || rest.find((x) => vis.includes(x)) || vis[vis.length - 1]);
     } else this.pushState();
   }
+
+  // the tabs of this strip that can be seen: not those in a folded coloured group
+  shown() { const shut = new Set(this.stacks.filter((x) => x.collapsed).map((x) => x.id)); return this.visible().filter((x) => x === this.active || !shut.has(x.stack)); }
 
   visible() { return this.tabs.filter((x) => x.group === this.group); }
 
@@ -590,7 +703,7 @@ class Win {
   moveToGroup(tab, id) {
     if (!tab || tab.group === id || (id !== null && !this.groups.some((g) => g.id === id))) return;
     const wasActive = tab === this.active;
-    tab.group = id;
+    tab.group = id; tab.stack = null;
     if (wasActive) {
       const vis = this.visible();
       if (vis.length) this.activate(vis[0]); else this.addTab(NEWTAB);
@@ -606,9 +719,11 @@ class Win {
   }
 
   session() {
-    const keep = this.tabs.filter((x) => { const wc = liveWc(x); const u = wc && wc.getURL(); return u && !u.startsWith(NEWTAB); });
-    return { urls: keep.map((x) => liveWc(x).getURL()), active: Math.max(0, keep.indexOf(this.active)),
-      groups: this.groups, tabGroups: keep.map((x) => x.group) };
+    const keep = this.tabs.map((x) => ({ x, url: displayUrl(x) })).filter(({ x, url }) => url && (x.sleep || liveWc(x)));
+    const used = new Set(keep.map(({ x }) => x.stack));
+    return { urls: keep.map((k) => k.url), active: Math.max(0, keep.findIndex(({ x }) => x === this.active)),
+      groups: this.groups, tabGroups: keep.map(({ x }) => x.group), stacks: this.stacks.filter((z) => used.has(z.id)),
+      tabs: keep.map(({ x }) => ({ stack: x.stack, pinned: x.pinned, title: String(x.title || '').slice(0, 200), fav: x.favicon && x.favicon.length < 12000 ? x.favicon : null, nav: slimNav(navOf(x)) })) };
   }
 
   pushState() {
@@ -617,6 +732,9 @@ class Win {
     setImmediate(() => {
       this._pending = false;
       if (this.base.isDestroyed()) return;
+      this.tabs = tabGroups.arrange(this.tabs);
+      this.stacks = this.stacks.filter((z) => this.tabs.some((x) => x.stack === z.id));
+      if (!this.isPrivate) saveSessionSoon();
       const a = this.active;
       if (a && !liveWc(a)) { if (this.tabs.includes(a)) this.closeTab(a); else this.active = null; return; }
       const wc = a && a.view.webContents;
@@ -625,20 +743,23 @@ class Win {
       this.ui('state', {
         tabs: this.visible().filter(liveWc).map((x) => ({
           id: x.id, title: x.title || displayUrl(x) || t('newTab'), favicon: x.favicon, loading: x.loading,
-          audible: x.audible, muted: liveWc(x).isAudioMuted(),
+          audible: x.audible, muted: liveWc(x).isAudioMuted(), pinned: x.pinned, stack: x.stack, asleep: !!x.sleep,
         })),
+        stacks: this.stacks,
         active: a ? a.id : null,
         group: { id: this.group, name: this.group ? this.groupName(this.group) : '' },
         url, internal: a ? internal(wc.getURL()) && !a.errorFor : false,
         canBack: a ? wc.navigationHistory.canGoBack() : false,
         canForward: a ? wc.navigationHistory.canGoForward() : false,
         loading: a ? a.loading : false,
-        secure: url.startsWith('https://'), insecure: url.startsWith('http://'),
+        secure: url.startsWith('https://') && !(a && a.errorFor), insecure: url.startsWith('http://'),
         bookmarked: url ? !!bookmarks.findByUrl(url) : false,
         shield: info ? { count: info.count, on: info.enabled && info.available && !info.siteAllowed && info.applicable } : null,
-        bar: settings.bookmarksBar ? bookmarks.get().bar.children.map(slimNode) : null,
+        bar: settings.bookmarksBar && INST.kind !== 'app' ? bookmarks.get().bar.children.map(slimNode) : null,
         zoom: a ? Math.round(wc.getZoomFactor() * 100) : 100,
         translate: a ? trBadge(a) : null,
+        ext: extensions.buttons(this),
+        reader: a && a.article ? (a.article.on ? 'on' : 'can') : null, pip: !!(a && a.video),
       });
       this.base.setTitle(a ? `${a.title || t('newTab')} — Savanna` : 'Savanna');
     });
@@ -651,6 +772,7 @@ class Win {
   }
 
   onClose() {
+    speak.windowGone(this);
     this.saveBounds();
     if (!this.isPrivate) {
       lastClosedSession = this.session();
@@ -663,7 +785,7 @@ class Win {
     if (!this.status.webContents.isDestroyed()) this.status.webContents.close();
     wins.delete(this);
     if (lastFocused === this) lastFocused = [...wins].pop() || null;
-    if (this.isPrivate) this.ses.clearStorageData().catch(() => {});
+    if (this.isPrivate) { sessions.delete(this.ses); this.ses.clearStorageData().catch(() => {}); }
     if (!wins.size) app.quit();
   }
 }
@@ -702,6 +824,13 @@ function saveSession() {
   store.writeJSON('session.json', list);
 }
 
+// The session is also saved while browsing, so a crash or a power cut does not lose the tabs.
+let sessionTimer = null;
+function saveSessionSoon() {
+  if (sessionTimer || quitting) return;
+  sessionTimer = setTimeout(() => { sessionTimer = null; if (!quitting && [...wins].some((w) => !w.isPrivate && w.tabs.length)) try { saveSession(); } catch (e) { console.warn('[session]', e.message); } }, 5000);
+}
+
 function slimNode(n) {
   return n.type === 'folder' ? { id: n.id, type: 'folder', title: n.title } : { id: n.id, type: 'url', title: n.title, url: n.url };
 }
@@ -711,10 +840,10 @@ function wireTab(tab) {
   const wc = tab.view.webContents;
   const win = () => tab.win;
   const push = () => win().pushState();
-  tab.wcId = wc.id;
+  const wcId = tab.wcId = wc.id;
   // the page went away without closeTab(): drop the tab at once, like a normal close, so nothing walks over it
-  wc.once('destroyed', () => { const w = win(); if (w && !w.base.isDestroyed() && w.tabs.includes(tab)) w.closeTab(tab); });
-  wc.on('did-navigate', (_e, url) => { tab.lastUrl = url; });
+  wc.once('destroyed', () => { const w = win(); if (tab.wcId === wcId && w && !w.base.isDestroyed() && w.tabs.includes(tab)) w.closeTab(tab); });
+  wc.on('did-navigate', (_e, url) => { tab.lastUrl = url; tab.dirty = false; tab.media = false;  if (readingList.has(url)) readingList.setRead(url); });
   wc.on('did-frame-finish-load', (_e, isMain, pid, rid) => { if (!isMain && tab.reader) { const f = webFrameMain.fromId(pid, rid); if (f) joinFrame(f); } });
   wc.on('did-start-navigation', (d) => { if (d.isMainFrame && !d.isSameDocument) tab.reader = false; });
 
@@ -727,6 +856,15 @@ function wireTab(tab) {
     const data = await faviconData(win().ses, icons && icons[0]);
     if (data) { tab.favicon = data; push(); }
   });
+  wirePageTools(tab, wc);
+  if (!win().isPrivate) extensions.wireNav(wc);
+  const tell = (change) => { if (tab.wcId === wcId) extensions.onTab.updated(tab, change); };
+  setImmediate(() => { if (tab.wcId === wcId && liveWc(tab) && !win().isPrivate) extensions.onTab.created(tab); });
+  wc.on('did-start-loading', () => tell({ status: 'loading' }));
+  wc.on('did-navigate', (_e, url) => tell({ status: 'loading', url }));
+  wc.on('did-navigate-in-page', (_e, url, isMain) => { if (isMain) tell({ url }); });
+  wc.on('did-stop-loading', () => tell({ status: 'complete' }));
+  wc.on('page-title-updated', (_e, title) => tell({ title }));
   wc.on('did-start-loading', () => { tab.loading = true; push(); });
   // A freshly attached tab view takes the keyboard focus when its first page commits, so the address bar of a
   // new tab would lose it right after "+" / Ctrl+T. Give it back once the new-tab page is there.
@@ -738,7 +876,7 @@ function wireTab(tab) {
   };
   wc.on('dom-ready', refocus);
   wc.on('did-finish-load', () => { refocus(); setTimeout(refocus, 150); tab.wantAddress = false; tab.dnsRetry = null; });
-  wc.on('did-stop-loading', () => { tab.loading = false; push(); });
+  wc.on('did-stop-loading', () => { tab.loading = false; push(); if (win().tabs.length > 1) setTimeout(() => thumbOf(tab), 700); });
   wc.on('did-start-navigation', (d) => signInUa(wc, d));
   wc.on('did-start-navigation', (d) => {
     if (d.isMainFrame && !d.isSameDocument) {
@@ -782,7 +920,29 @@ function wireTab(tab) {
     const page = http ? `savanna://https-error/?u=${encodeURIComponent(http)}` : `savanna://error/?u=${encodeURIComponent(url)}&e=${encodeURIComponent(desc)}`;
     wc.loadURL(page).catch(() => {});
   });
-  wc.on('render-process-gone', () => { tab.errorFor = wc.getURL(); tab.loading = false; push(); });
+  wc.on('render-process-gone', (_e, d) => {
+    if (d.reason === 'clean-exit' || wc.isDestroyed()) return;
+    const url = tab.lastUrl || wc.getURL();
+    tab.loading = false; cancelAsks(tab); push();
+    if (internal(url) || !url) return;   // one of our own pages: nothing better to show
+    tab.errorFor = url;
+    setImmediate(() => { if (!wc.isDestroyed()) wc.loadURL(`savanna://crash/?u=${encodeURIComponent(url)}&r=${encodeURIComponent(d.reason)}`).catch(() => {}); });
+  });
+  wc.on('unresponsive', () => {
+    if (tab.hang || wc.isDevToolsOpened()) return;
+    tab.hang = true;
+    askTab(tab, { kind: 'hang', icon: 'warn', warn: true, title: t('hangTitle', shield.hostOf(wc.getURL()) || 'Savanna'), detail: t('hangText'),
+      buttons: [{ id: 'stop', label: t('hangStop') }, { id: 'wait', label: t('hangWait'), cls: 'primary' }] })
+      .then((r) => { tab.hang = false; if (r && r.button === 'stop' && !wc.isDestroyed()) wc.forcefullyCrashRenderer(); });
+  });
+  wc.on('responsive', () => cancelAsks(tab, 'hang'));
+  wc.on('did-navigate', () => cancelAsks(tab));
+  // "Changes may not be saved": Electron has no such question and would just stay on the page without a word
+  wc.on('will-prevent-unload', (e) => {
+    clearTimeout(tab.closeTimer);
+    const r = dialog.showMessageBoxSync(win().base, { type: 'question', message: t('leaveTitle'), detail: t('leaveText'), buttons: [t('leaveStay'), t('leaveGo')], defaultId: 0, cancelId: 0 });
+    if (r === 1) { e.preventDefault(); if (tab.closing) tab.closeTimer = setTimeout(() => win().closeTab(tab), 1500); } else { tab.closing = false; tab.closedNav = null; }
+  });
   wc.on('audio-state-changed', (e) => { tab.audible = e.audible; push(); });
   wc.on('enter-html-full-screen', () => { const w = win(); w.htmlFs = true; w.base.setFullScreen(true); w.layout(); });
   wc.on('leave-html-full-screen', () => { const w = win(); w.htmlFs = false; w.base.setFullScreen(false); w.layout(); });
@@ -806,27 +966,174 @@ function wireTab(tab) {
       return {
         action: 'allow',
         overrideBrowserWindowOptions: { autoHideMenuBar: true, backgroundColor: BG(), icon: ICON(),
-          webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } },
+          webPreferences: CHILD_PREFS },
       };
     }
     const background = d.disposition === 'background-tab';
+    // an app window keeps to its site; other links open in the browser
+    if (INST.kind === 'app' && /^https?:/.test(d.url) && shield.site(shield.hostOf(d.url)) !== shield.site(shield.hostOf(INST.url))) { launch([d.url]); return { action: 'deny' }; }
     return {
       action: 'allow',
       // a tab opened by a page is a tab of its own: closing the page that opened it must not close it too
       // (Electron closes windows from window.open together with their opener unless told otherwise)
       outlivesOpener: true,
+      overrideBrowserWindowOptions: { webPreferences: CHILD_PREFS },
       createWindow: (options) => {
-        const t2 = win().addTab(null, { background, webContents: options.webContents || null, webPreferences: options.webPreferences });
+        const t2 = win().addTab(null, { background, opener: tab, webContents: options.webContents || null, webPreferences: options.webPreferences });
         return t2.view.webContents;
       },
     };
   });
   wc.on('did-create-window', (child) => {
+    openerTab.set(child.webContents, tab);
+    tab.popups = (tab.popups || 0) + 1;
+    child.once('closed', () => { tab.popups--; });
     child.webContents.on('did-start-navigation', (d) => signInUa(child.webContents, d));
     child.webContents.on('context-menu', (_e, p) => contextMenu(null, p, child.webContents));
     child.webContents.setWindowOpenHandler((d) => { const w = win(); if (guardScheme(null, d.url)) w.addTab(d.url); return { action: 'deny' }; });
   });
 }
+
+const openerTab = new WeakMap();   // webContents of a popup window -> the tab that opened it
+
+// Closing a tab by hand: the page may first say that something is not saved. A page that does not answer is closed anyway.
+function userClose(tab) {
+  const wc = liveWc(tab), w = tab.win;
+  if (!wc || tab.closing || !/^https?:/.test(wc.getURL())) return w.closeTab(tab);
+  tab.closing = true;
+  tab.closedNav = navOf(tab, true);   // gone once the page is
+  tab.closeTimer = setTimeout(() => w.closeTab(tab), 1500);
+  wc.close({ waitForBeforeUnload: true });   // 'destroyed' then drops the tab
+}
+
+// ---------------------------------------------------------------- questions about a page (ui/site.js draws them)
+// They wait in line per tab and are shown while that tab is in front. Resolves to {button, check, values}, or null when
+// dismissed or when the page goes away.
+let askSeq = 0;
+function askTab(tab, req) {
+  return new Promise((done) => {
+    (tab.asks = tab.asks || []).push({ id: ++askSeq, req, done });
+    if (tab.win.active === tab && tab.asks.length === 1) showAsk(tab);
+  });
+}
+function showAsk(tab) {
+  const a = tab.asks && tab.asks[0], w = tab.win;
+  if (!a) { if (w.asking) { w.asking = 0; w.ui('ask', null); } return; }
+  w.asking = a.id;
+  if (a.req.inputs) w.focusChrome();
+  w.ui('ask', Object.assign({ id: a.id }, a.req));
+}
+function cancelAsks(tab, kind = null) {
+  const gone = (tab.asks || []).filter((a) => !kind || a.req.kind === kind);
+  if (!gone.length) return;
+  tab.asks = tab.asks.filter((a) => !gone.includes(a));
+  for (const a of gone) a.done(null);
+  if (tab.win.active === tab && !tab.win.base.isDestroyed()) showAsk(tab);
+}
+ipcMain.on('ui:askDone', (e, id, button, extra) => {
+  const w = W(e); if (!w) return;
+  const tab = w.tabs.find((x) => x.asks && x.asks.some((a) => a.id === id)); if (!tab) return;
+  const a = tab.asks.find((x) => x.id === id);
+  tab.asks.splice(tab.asks.indexOf(a), 1);
+  w.asking = 0;
+  a.done(button ? Object.assign({ button }, extra) : null);
+  if (AWC(w)) AWC(w).focus();
+  if (w.active) showAsk(w.active);
+});
+
+async function askPermission(wc, origin, kinds, canRemember) {
+  const host = new URL(origin).host, list = kinds.map((k) => t('permKind_' + k));
+  const tab = wc && tabOf(wc);
+  if (tab) {
+    const r = await askTab(tab, { kind: 'perm', icon: 'globe', title: t('permTitle', host), list, check: canRemember ? t('askRemember') : '',
+      buttons: [{ id: 'block', label: t('askBlock') }, { id: 'allow', label: t('askAllow'), cls: 'primary' }] });
+    return { ok: !!r && r.button === 'allow', remember: !!r && r.check };
+  }
+  const r = await dialog.showMessageBox(lastFocused ? lastFocused.base : undefined, {   // a popup window has no toolbar of its own
+    type: 'question', buttons: [t('askBlock'), t('askAllow')], defaultId: 0, cancelId: 0, message: t('permTitle', host), detail: list.join('\n'),
+    checkboxLabel: canRemember ? t('askRemember') : undefined, checkboxChecked: false });
+  return { ok: r.response === 1, remember: r.checkboxChecked };
+}
+// open pages of the site learn at once what is still undecided (see permState in pagePreload.js)
+function permsChanged(store_, origin) {
+  for (const w of wins) for (const tab of w.tabs) {
+    const wc = liveWc(tab);
+    if (!wc || permsFor(w.ses) !== store_) continue;
+    const o = originOf(wc.getURL());
+    if (o && (!origin || o === origin)) try { wc.send('savanna:perms', store_.undecided(o)); } catch {}
+  }
+}
+
+// ---- sign-in window of the protocol itself (routers, NAS, proxies). Without this Electron cancels it silently.
+const authAsks = new Map();
+app.on('login', async (e, wc, details, info, callback) => {
+  e.preventDefault();
+  const tab = wc && !wc.isDestroyed() && (tabOf(wc) || openerTab.get(wc));
+  if (!tab || !tab.win.tabs.includes(tab)) return callback();
+  // a picture from another server must not be able to ask for a password under this page's name
+  if (!info.isProxy && !details.isRequestForNavigation && shield.site(info.host) !== shield.site(shield.hostOf(wc.getURL()))) return callback();
+  const where = `${info.host}${[80, 443].includes(info.port) ? '' : ':' + info.port}`, key = `${tab.id}|${where}|${info.realm}|${info.isProxy}`;
+  if (!authAsks.has(key)) {
+    const plain = !info.isProxy && String(details.url).startsWith('http:');
+    authAsks.set(key, askTab(tab, { kind: 'auth', icon: 'lock', title: t(info.isProxy ? 'authProxy' : 'authTitle', where), detail: info.realm ? t('authRealm', String(info.realm).slice(0, 120)) : '',
+      note: plain ? t('authInsecure') : '', inputs: [{ name: 'user', label: t('authUser') }, { name: 'pass', label: t('authPass'), type: 'password' }],
+      buttons: [{ id: 'cancel', label: t('askCancel') }, { id: 'ok', label: t('authOk'), cls: 'primary' }] }).finally(() => authAsks.delete(key)));
+  }
+  const r = await authAsks.get(key);
+  if (r && r.button === 'ok') callback(r.values.user || '', r.values.pass || ''); else callback();
+});
+
+// ---- screen sharing: a Savanna tab, or a screen / window (on Wayland the desktop shows its own window for that)
+const shareAsks = new Map();
+function shareAsk(w, req) {
+  return new Promise((done) => { const id = ++askSeq; shareAsks.set(id, done); w.ui('share', Object.assign({ id }, req)); });
+}
+ipcMain.on('ui:shareDone', (e, id, answer) => { const done = shareAsks.get(id); shareAsks.delete(id); const w = W(e); if (w && AWC(w)) AWC(w).focus(); if (done) done(answer || null); });
+async function pickShare(req) {
+  const wc = req.frame && webContents.fromFrame(req.frame), tab = wc && (tabOf(wc) || openerTab.get(wc));
+  if (!tab || !req.videoRequested || tab.win.active !== tab) return null;
+  const w = tab.win, host = shield.hostOf(wc.getURL());
+  let a = await shareAsk(w, { host, audio: !!req.audioRequested, tabs: w.tabs.filter((x) => liveWc(x) && !internal(liveWc(x).getURL())).map((x) => ({ id: x.id, name: x.title || displayUrl(x), img: x.favicon })) });
+  if (!a) return null;
+  if (a.tab) {
+    const from = liveWc(w.tabs.find((x) => x.id === a.tab));
+    return from ? Object.assign({ video: from.mainFrame }, req.audioRequested && a.audio ? { audio: from.mainFrame } : {}) : null;
+  }
+  const list = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 320, height: 180 } });
+  if (list.length <= 1) return list[0] ? { video: list[0] } : null;   // chosen in the desktop's own window already
+  a = await shareAsk(w, { host, sources: list.map((x) => ({ id: x.id, name: x.name, img: x.thumbnail.isEmpty() ? '' : x.thumbnail.toDataURL() })) });
+  const src = a && list.find((x) => x.id === a.source);
+  return src ? { video: src } : null;
+}
+
+// ---- site panel (padlock)
+async function siteInfo(w) {
+  const tab = w && w.active, url = tab ? displayUrl(tab) : '', o = originOf(url);
+  if (!o) return null;
+  const p = permsFor(w.ses), host = shield.hostOf(url), c = certs.get(host);
+  const always = ['camera', 'microphone', 'geolocation', 'notifications'];
+  const kinds = [...always, ...require('./sites').KINDS.filter((k) => !always.includes(k) && p.get(o, k) !== undefined)];
+  let cookies = 0; try { cookies = (await w.ses.cookies.get({ url })).length; } catch {}
+  return { host, secure: url.startsWith('https://') && !tab.errorFor, cookies,
+    cert: c ? { issuer: c.issuer, until: new Date(c.until * 1000).toLocaleDateString(i18n.lang() === 'pl' ? 'pl-PL' : 'en-GB') } : null,
+    perms: kinds.map((kind) => ({ kind, value: p.get(o, kind) ?? null })) };
+}
+ipcMain.handle('ui:siteInfo', (e) => siteInfo(W(e)));
+ipcMain.handle('ui:siteSet', (e, kind, value) => {
+  const w = W(e); if (!w || !w.active) return null;
+  permsFor(w.ses).set(displayUrl(w.active), kind, value);
+  return siteInfo(w);
+});
+async function clearSite(ses, url) {
+  const site = shield.site(shield.hostOf(url)), o = originOf(url);
+  if (!o || !site) return;
+  for (const c of await ses.cookies.get({})) {
+    const d = c.domain.replace(/^\./, '');
+    if (d === site || d.endsWith('.' + site)) await ses.cookies.remove(`http${c.secure ? 's' : ''}://${d}${c.path}`, c.name).catch(() => {});
+  }
+  await ses.clearStorageData({ origin: o }).catch(() => {});
+}
+ipcMain.handle('ui:siteClear', async (e) => { const w = W(e); if (!w || !w.active) return null; await clearSite(w.ses, displayUrl(w.active)); return siteInfo(w); });
 
 // Google and YouTube compare the user agent with the client hints: there Savanna sends Electron's own, unmodified
 // identity so everything matches (sign-in, logged-in YouTube player). Elsewhere: the clean Chrome-shaped UA.
@@ -875,7 +1182,7 @@ function showMenu(w, template, x, y, { wc = null, align = 'left' } = {}) {
     else if (it.role && roles[it.role] && wc) menuCallbacks.set(id, () => { wc.focus(); wc[roles[it.role]](); });
     return {
       id, label: String(it.label ?? ''), accel: it.accelerator || '', enabled: it.enabled !== false,
-      checked: it.type === 'checkbox' ? !!it.checked : undefined, submenu: it.submenu ? conv(it.submenu) : undefined,
+      color: it.color, checked: it.type === 'checkbox' ? !!it.checked : undefined, submenu: it.submenu ? conv(it.submenu) : undefined,
       bm: it.bm,
     };
   });
@@ -899,35 +1206,39 @@ function contextMenu(tab, p, wcOverride) {
   const items = [];
   const sep = () => { if (items.length && items[items.length - 1].type !== 'separator') items.push({ type: 'separator' }); };
   if (p.linkURL && /^https?:/.test(p.linkURL)) {
-    items.push({ label: t('openLinkNewTab'), click: () => w.addTab(p.linkURL, { background: true }) });
+    items.push({ label: t('openLinkNewTab'), click: () => w.addTab(p.linkURL, { background: true, opener: tab }) });
     items.push({ label: t('openLinkPrivate'), click: () => new Win({ isPrivate: true, urls: [p.linkURL] }) });
     items.push({ label: t('copyLink'), click: () => clipboard.writeText(p.linkURL) });
     items.push({ label: t('bookmarkLink'), click: () => { try { bookmarks.add({ parentId: 'other', title: p.linkText || p.linkURL, url: p.linkURL }); } catch {} } });
+    if (tab) items.push({ label: t('rlAdd'), click: () => addToReading(tab, p.linkURL, p.linkText) });
     items.push({ label: t('saveLink'), click: () => { saveAs.add(p.linkURL); wc.downloadURL(p.linkURL); } });
     sep();
   }
   if (p.mediaType === 'image' && p.srcURL) {
-    items.push({ label: t('openImage'), click: () => w.addTab(p.srcURL, { background: true }) });
+    items.push({ label: t('openImage'), click: () => w.addTab(p.srcURL, { background: true, opener: tab }) });
     items.push({ label: t('saveImage'), click: () => { saveAs.add(p.srcURL); wc.downloadURL(p.srcURL); } });
     items.push({ label: t('copyImage'), click: () => wc.copyImageAt(p.x, p.y) });
     items.push({ label: t('copyImageAddress'), click: () => clipboard.writeText(p.srcURL) });
     sep();
   }
+  if (p.mediaType === 'video' && tab) { items.push({ label: t('pip'), click: () => togglePip(tab) }); sep(); }
   if (p.isEditable) {
     items.push({ label: t('cut'), role: 'cut', enabled: p.editFlags.canCut });
     items.push({ label: t('copy'), role: 'copy', enabled: p.editFlags.canCopy });
     items.push({ label: t('paste'), role: 'paste', enabled: p.editFlags.canPaste });
     items.push({ label: t('selectAll'), role: 'selectAll' });
-    if (p.misspelledWord && p.dictionarySuggestions.length) {
-      sep();
-      for (const s of p.dictionarySuggestions.slice(0, 5)) items.push({ label: s, click: () => wc.replaceMisspelling(s) });
+    if (p.misspelledWord) {   // on top, like in every other browser
+      const fix = p.dictionarySuggestions.slice(0, 5).map((s) => ({ label: s, click: () => wc.replaceMisspelling(s) }));
+      items.unshift(...(fix.length ? fix : [{ label: t('spellNone'), enabled: false }]),
+        { label: t('spellAdd', p.misspelledWord.slice(0, 30)), click: () => wc.session.addWordToSpellCheckerDictionary(p.misspelledWord) }, { type: 'separator' });
     }
     sep();
   } else if (p.selectionText) {
     const sel = p.selectionText.trim();
     items.push({ label: t('copy'), role: 'copy' });
-    items.push({ label: t('searchFor', sel.length > 30 ? sel.slice(0, 30) + '…' : sel), click: () => w.addTab(SEARCH[settings.search].url.replace('%s', encodeURIComponent(sel))) });
+    items.push({ label: t('searchFor', sel.length > 30 ? sel.slice(0, 30) + '…' : sel), click: () => w.addTab(searchUrl(sel)) });
     if (tab && w) items.push({ label: t('trSelection'), click: () => translateSelection(w, tab, sel, p) });
+    if (tab && w && sel.length > 1) items.push({ label: t('spSel'), click: () => readAloud(w, sel) });
     sep();
   }
   if (!items.length && tab) {
@@ -939,6 +1250,8 @@ function contextMenu(tab, p, wcOverride) {
     items.push({ label: t('print'), click: () => wc.print() });
     sep();
   }
+  const extra = extensions.menuItems(tab, p);
+  if (extra.length) { items.push(...extra); sep(); }
   items.push({ label: t('inspect'), click: () => { wc.inspectElement(p.x, p.y); if (!wc.isDevToolsOpened()) wc.openDevTools({ mode: 'detach' }); } });
   if (tab && w) showMenu(w, items, p.x, p.y + (w.htmlFs ? 0 : w.chromeH), { wc });
   else Menu.buildFromTemplate(items).popup();
@@ -950,15 +1263,19 @@ function handleKeys(e, input, w) {
   const k = input.key, ctrl = input.control || input.meta, shift = input.shift, alt = input.alt;
   const tab = w.active, wc = tab && tab.view.webContents;
   const run = (fn) => { e.preventDefault(); fn(); };
+  if (k === 'Escape' && shift && !ctrl && !alt) return run(() => openPage(w, 'savanna://tasks/'));
+  if (k === 'F9' && !ctrl && !alt && !shift && tab && tab.article) return run(() => toggleReader(w));
   const lower = k.length === 1 ? k.toLowerCase() : k;
   if (ctrl && !alt) {
     if (lower === 't' && !shift) return run(() => w.addTab(NEWTAB));
     if (lower === 't' && shift) return run(() => reopenClosed(w));
-    if (lower === 'w' || k === 'F4') return run(() => tab && w.closeTab(tab));
+    if (lower === 'a' && shift) return run(() => openOverview(w));
+    if (lower === 'w' || k === 'F4') return run(() => tab && userClose(tab));
     if (lower === 'n' && !shift) return run(() => new Win());
     if (lower === 'n' && shift) return run(() => new Win({ isPrivate: true }));
     if (lower === 'l') return run(() => w.focusAddress());
     if (lower === 'r' || k === 'F5') return run(() => wc && (shift || k === 'F5' ? wc.reloadIgnoringCache() : wc.reload()));
+    if (lower === 'd' && shift) return run(() => tab && addToReading(tab));
     if (lower === 'd') return run(() => bookmarkPopover(w));
     if (lower === 'b' && shift) return run(() => setSettings({ bookmarksBar: !settings.bookmarksBar }));
     if (lower === 'o' && shift) return run(() => openPage(w, 'savanna://bookmarks/'));
@@ -972,9 +1289,9 @@ function handleKeys(e, input, w) {
     if (k === '0') return run(() => tab && zoom(tab, 0));
     if (k === 'Tab' || k === 'PageDown' || k === 'PageUp') {
       const dir = (k === 'PageUp' || (k === 'Tab' && shift)) ? -1 : 1;
-      return run(() => { const vis = w.visible(); const i = vis.indexOf(tab); w.activate(vis[(i + dir + vis.length) % vis.length]); });
+      return run(() => { const vis = w.shown(); const i = vis.indexOf(tab); w.activate(vis[(i + dir + vis.length) % vis.length]); });
     }
-    if (/^[1-9]$/.test(k)) return run(() => { const vis = w.visible(); w.activate(k === '9' ? vis[vis.length - 1] : vis[Number(k) - 1] || tab); });
+    if (/^[1-9]$/.test(k)) return run(() => { const vis = w.shown(); w.activate(k === '9' ? vis[vis.length - 1] : vis[Number(k) - 1] || tab); });
     if (lower === 'h' || lower === 'y') return run(() => openPage(w, 'savanna://history/'));
     if (k === ',') return run(() => openPage(w, 'savanna://settings/'));
   }
@@ -993,13 +1310,266 @@ function handleKeys(e, input, w) {
   }
 }
 
-function reopenClosed(w) {
-  const url = closedTabs.pop();
-  if (url) w.addTab(url);
+function reopenClosed(w, i = closedTabs.length - 1) {
+  const [c] = i >= 0 ? closedTabs.splice(i, 1) : [];
+  if (!c) return;
+  if (c.stack && !w.stacks.some((x) => x.id === c.stack.id)) w.stacks.push(Object.assign({}, c.stack, { collapsed: false }));
+  const own = c.stack && w.tabs.filter((x) => x.stack === c.stack.id).pop();
+  w.addTab(c.url, { nav: c.nav, title: c.title, favicon: c.fav, pinned: c.pinned && !w.isPrivate, stack: c.stack ? c.stack.id : null, group: own ? own.group : undefined });
 }
 
+// ---------------------------------------------------------------- coloured groups, pinning, moving between windows
+const stackById = (w, id) => w.stacks.find((x) => x.id === id);
+const stackTabs = (w, id) => w.visible().filter((x) => x.stack === id);
+function addToStack(w, tab, id) {
+  if (!stackById(w, id)) return;
+  const last = w.tabs.filter((x) => x.stack === id && x !== tab).pop();
+  tab.pinned = false; tab.stack = id;
+  if (last) { tab.group = last.group; w.tabs.splice(w.tabs.indexOf(tab), 1); w.tabs.splice(w.tabs.indexOf(last) + 1, 0, tab); }
+  if (w.active === tab) stackById(w, id).collapsed = false;
+  w.pushState();
+}
+function newStack(w, tab) {
+  const s = { id: 's' + crypto.randomBytes(5).toString('hex'), name: '', color: tabGroups.nextColor(w.stacks), collapsed: false };
+  w.stacks.push(s);
+  tab.pinned = false; tab.stack = s.id;
+  w.pushState();
+  editStack(w, s);
+  return s;
+}
+function editStack(w, s) {
+  setTimeout(() => { if (w.base.isDestroyed()) return; w.focusChrome(); w.ui('stackEdit', { id: s.id, name: s.name, color: s.color, colors: tabGroups.COLORS }); }, 80);   // after the strip has drawn the chip
+}
+function toggleStack(w, id) {
+  const s = stackById(w, id); if (!s) return;
+  s.collapsed = !s.collapsed;
+  if (s.collapsed && w.active && w.active.stack === id) {   // the tab in front folds away: show the nearest other one
+    const vis = w.visible(), at = vis.indexOf(w.active), shut = new Set(w.stacks.filter((x) => x.collapsed).map((x) => x.id));
+    const free = vis.map((x, i) => ({ x, d: Math.abs(i - at) })).filter(({ x }) => !shut.has(x.stack)).sort((a, b) => a.d - b.d)[0];
+    if (free) w.activate(free.x); else w.addTab(NEWTAB, { index: w.tabs.length });
+  } else w.pushState();
+}
+function stackMenu(w, id, x, y) {
+  const s = stackById(w, id); if (!s) return;
+  const own = stackTabs(w, id);
+  showMenu(w, [
+    { label: t('stackNewTab'), click: () => { s.collapsed = false; w.addTab(NEWTAB, { stack: id, index: w.tabs.indexOf(own[own.length - 1]) + 1 }); } },
+    { label: t('stackEdit'), click: () => editStack(w, s) },
+    { label: t(s.collapsed ? 'stackUnfoldItem' : 'stackFoldItem'), click: () => toggleStack(w, id) },
+    { type: 'separator' },
+    { label: t('stackUngroup'), click: () => { for (const z of own) z.stack = null; w.pushState(); } },
+    { label: t('stackClose', own.length), click: () => { for (const z of own) userClose(z); } },
+  ], x, y);
+}
+function setPinned(w, tab, on) {
+  tab.pinned = on;
+  if (on) { tab.stack = null; const n = w.tabs.filter((x) => x.pinned && x !== tab).length; w.tabs.splice(w.tabs.indexOf(tab), 1); w.tabs.splice(n, 0, tab); }
+  w.pushState();
+}
+// the page itself moves, nothing reloads; private and normal windows never mix
+function moveTabTo(tab, to, beforeId = null) {
+  const from = tab.win;
+  if (from === to || from.ses !== to.ses || !from.tabs.includes(tab)) return false;
+  if (from.asking) from.ui('ask', null);
+  from.asking = 0;
+  tab.win = to; tab.group = to.group; tab.stack = null; tab.openedBy = null;
+  tab.view.setVisible(false);
+  from.dropTab(tab);
+  to.base.contentView.addChildView(tab.view);
+  const at = beforeId == null ? -1 : to.tabs.findIndex((x) => x.id === beforeId);
+  to.tabs.splice(at < 0 ? to.tabs.length : at, 0, tab);
+  to.activate(tab);
+  to.base.focus();
+  return true;
+}
+const findTab = (id, like) => { for (const w of wins) if (!like || w.ses === like.ses) { const tab = w.tabs.find((x) => x.id === id); if (tab) return tab; } return null; };
+const windowName = (w) => `${(w.active && (w.active.title || displayUrl(w.active))) || t('newTab')} (${w.tabs.length})`.slice(0, 60);
+
+// ---------------------------------------------------------------- overview: every tab as a picture, with search
+async function thumbOf(tab) {
+  const wc = liveWc(tab);
+  if (!wc || tab.sleep || tab.win.active !== tab || tab.win.base.isDestroyed()) return;
+  try {
+    const im = await Promise.race([wc.capturePage(), new Promise((done) => setTimeout(done, 600))]);
+    if (im && !im.isEmpty()) tab.thumb = 'data:image/jpeg;base64,' + im.resize({ width: 400, quality: 'good' }).toJPEG(72).toString('base64');
+  } catch {}
+}
+async function openOverview(w) {
+  if (w.active) await thumbOf(w.active);
+  if (w.base.isDestroyed()) return;
+  const card = (x) => { const s = x.stack && stackById(x.win, x.stack); return { id: x.id, title: x.title || displayUrl(x) || t('newTab'), url: displayUrl(x), favicon: x.favicon, thumb: x.thumb || null, now: x === w.active, asleep: !!x.sleep, stack: s ? { name: s.name, color: s.color } : null }; };
+  const sections = [];
+  for (const win of [w, ...[...wins].filter((x) => x !== w && x.ses === w.ses)]) {
+    for (const g of [null, ...win.groups.map((x) => x.id)]) {
+      const list = win.tabs.filter((x) => x.group === g && liveWc(x));
+      if (list.length) sections.push({ title: (win === w ? t('ovThis') : t('ovOther')) + (win.groups.length ? ' · ' + win.groupName(g) : ''), tabs: list.map(card) });
+    }
+  }
+  w.focusChrome();
+  w.ui('overview', { sections, closed: w.isPrivate ? [] : closedTabs.map((c, i) => ({ i, url: c.url, title: c.title })).reverse() });
+}
+ipcMain.on('ui:overviewOpen', (e) => { const w = W(e); if (w) openOverview(w); });
+ipcMain.on('ui:goTab', (e, id) => { const tab = findTab(id, W(e)); if (tab) { tab.win.activate(tab); if (tab.win !== W(e)) { tab.win.base.show(); tab.win.base.focus(); } } });
+ipcMain.on('ui:reopen', (e, i) => { const w = W(e); if (w && closedTabs[i]) reopenClosed(w, i); });
+ipcMain.on('ui:stackToggle', (e, id) => { const w = W(e); if (w) toggleStack(w, id); });
+ipcMain.on('ui:stackMenu', (e, id, x, y) => { const w = W(e); if (w) stackMenu(w, id, x, y); });
+ipcMain.on('ui:stackAdd', (e, tabId, id) => { const w = W(e); const tab = w && w.tabs.find((x) => x.id === tabId); if (tab) addToStack(w, tab, id); });
+ipcMain.on('ui:stackSet', (e, id, d) => {
+  const w = W(e), s = w && stackById(w, id); if (!s || !d) return;
+  if (typeof d.name === 'string') s.name = d.name.trim().slice(0, 40);
+  if (tabGroups.COLORS.includes(d.color)) s.color = d.color;
+  w.pushState();
+});
+ipcMain.on('ui:moveStack', (e, id, targetId) => { const w = W(e); if (!w) return; const vis = new Set(w.visible()); w.tabs = [...tabGroups.moveStack(w.visible(), id, targetId), ...w.tabs.filter((x) => !vis.has(x))]; w.pushState(); });
+ipcMain.on('ui:adoptTab', (e, id, beforeId) => { const w = W(e), tab = w && findTab(id, w); if (tab) moveTabTo(tab, w, beforeId); });
+ipcMain.on('ui:detachTab', (e, id) => { const w = W(e); const tab = w && w.tabs.find((x) => x.id === id); if (tab && w.tabs.length > 1) new Win({ isPrivate: w.isPrivate, adopt: tab }); });
+
+// ---------------------------------------------------------------- sleeping tabs
+// A background tab nobody used for a while gives its process back; opening it loads the page again, with its back list,
+// scroll position and form fields. Tabs that are doing something, or where text was typed, stay.
+const SLEEP_AFTER = 30 * 60 * 1000;
+function maySleep(tab, now = Date.now(), after = SLEEP_AFTER) {
+  const wc = liveWc(tab), w = tab.win;
+  if (!wc || tab.sleep || w.active === tab || tab.pinned || now - tab.lastUsed < after) return false;
+  const url = wc.getURL();
+  if (!/^https?:/.test(url) || tab.errorFor || tab.loading || tab.dirty || tab.media || tab.audible || tab.popups || tab.closing || speak.isReading(tab) || tab.pwPending || (tab.asks && tab.asks.length)) return false;
+  if (wc.isCurrentlyAudible() || wc.isBeingCaptured() || wc.isDevToolsOpened()) return false;
+  return !permsFor(w.ses).allowed(originOf(url), ['notifications']);
+}
+function sleepTab(tab) {
+  const wc = liveWc(tab), w = tab.win, old = tab.view;
+  const z = { url: wc.getURL(), nav: navOf(tab, true), title: tab.title }, muted = wc.isAudioMuted();
+  trReset(tab); shield.resetStats(tab.wcId);
+  tab.view = w.makeView();
+  wireTab(tab);   // from here on the old page's events no longer count (tab.wcId)
+  if (muted) tab.view.webContents.setAudioMuted(true);
+  tab.sleep = z; tab.startUrl = z.url; tab.loading = false;
+  try { w.base.contentView.removeChildView(old); } catch {}
+  wc.close();
+  w.pushState();
+}
+setInterval(() => { if (settings.sleepTabs) for (const w of wins) for (const tab of [...w.tabs]) if (maySleep(tab)) sleepTab(tab); }, 60 * 1000);
+// ---------------------------------------------------------------- page tools: reader, picture-in-picture, saving, read later
+// tab.article: null | {on}  -  the page has an article; tab.video: a video that is playing (the picture-in-picture button)
+const VIDEO_JS = (act) => `(() => { const v = [...document.querySelectorAll('video')].filter((x) => x.readyState > 1 && x.videoWidth > 0).map((x) => ({ x, r: x.getBoundingClientRect() }))
+  .filter(({ x, r }) => r.width * r.height > 40000 || x === document.pictureInPictureElement).sort((a, b) => (a.x.paused - b.x.paused) || (b.r.width * b.r.height - a.r.width * a.r.height))[0];
+  if (!v) return false; ${act ? "if (document.pictureInPictureElement) return document.exitPictureInPicture().then(() => 'off', () => false); v.x.disablePictureInPicture = false; return v.x.requestPictureInPicture().then(() => 'on', () => false);" : 'return true;'} })()`;
+const framesOf = (wc) => { try { return wc.mainFrame.framesInSubtree.filter((f) => /^https?:/.test(f.url)).slice(0, 12); } catch { return []; } };
+function wirePageTools(tab, wc) {
+  const live = () => liveWc(tab) === wc;
+  const lookForArticle = async () => {
+    if (!live() || tab.sleep || (tab.article && tab.article.on) || !/^https?:/.test(wc.getURL()) || tab.errorFor) return;
+    const url = wc.getURL(), can = await reader.canRead(wc);
+    if (!live() || wc.getURL() !== url || (tab.article && tab.article.on)) return;
+    if (!!tab.article !== can) { tab.article = can ? { on: false } : null; tab.win.pushState(); }
+  };
+  let timer = null;
+  const later = (ms) => { clearTimeout(timer); timer = setTimeout(lookForArticle, ms); };
+  wc.on('did-navigate', () => { tab.article = null; tab.video = false; speak.tabGone(tab); });
+  wc.on('did-navigate-in-page', (_e, _u, isMain) => { if (isMain && !(tab.article && tab.article.on)) later(1200); else if (isMain) closeReader(tab); });
+  wc.on('did-stop-loading', () => later(400));
+  const lookForVideo = async () => {
+    if (!live()) return;
+    const found = (await Promise.all(framesOf(wc).map((f) => f.executeJavaScript(VIDEO_JS(false)).catch(() => false)))).includes(true);
+    if (live() && !!tab.video !== found) { tab.video = found; tab.win.pushState(); }
+  };
+  wc.on('media-started-playing', () => setTimeout(lookForVideo, 700));
+  wc.on('media-paused', () => setTimeout(lookForVideo, 700));
+}
+async function toggleReader(w) {
+  const tab = w.active, wc = tab && liveWc(tab);
+  if (!wc || !/^https?:/.test(wc.getURL())) return;
+  if (tab.article && tab.article.on) return closeReader(tab);
+  speak.tabGone(tab);
+  const r = await reader.open(wc, settings.reader, t('rdMinutes')).catch((e) => { console.warn('[reader]', e.message); return null; });
+  if (!r || !r.ok) { tab.article = null; w.pushState(); return tellPage(tab, t('rdNone'), t('rdNoneHint')); }
+  tab.article = { on: true }; w.pushState(); wc.focus();
+}
+function closeReader(tab) {
+  const wc = liveWc(tab);
+  tab.article = { on: false }; tab.win.pushState(); speak.tabGone(tab);
+  if (wc) return reader.close(wc).catch(() => {});
+}
+// an article is read from the reader, so that menus and adverts are not read; any other page from its main part
+async function readAloud(w, text = null) {
+  const tab = w.active; if (!tab || !liveWc(tab)) return false;
+  if (!text && speak.isReading(tab)) { speak.stop(); return false; }
+  if (!text && tab.article && !tab.article.on) await toggleReader(w);
+  return speak.start(tab, { text });
+}
+ipcMain.on('ui:speak', (e) => { const w = W(e); if (w) readAloud(w); });
+ipcMain.on('ui:speakAct', (e, what, arg) => { const w = W(e); if (w) speak.act(w, String(what), arg); });
+async function togglePip(tab) {
+  const wc = liveWc(tab); if (!wc) return false;
+  for (const f of framesOf(wc)) { const r = await f.executeJavaScript(VIDEO_JS(true), true).catch(() => false); if (r) return r; }
+  tellPage(tab, t('pipNone'), t('pipNoneHint'));
+  return false;
+}
+// a short message over the page, with one button
+function tellPage(tab, title, detail) { askTab(tab, { icon: 'globe', title, detail, buttons: [{ id: 'ok', label: t('bmDone'), primary: true }] }); }
+
+const fileTitle = (tab, ext) => (String(tab.title || shield.hostOf(displayUrl(tab)) || 'Savanna').replace(/[\/\\:*?"<>|\x00-\x1f]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/^\.+/, '').slice(0, 90) || 'Savanna') + ext;
+// a file Savanna made from a page: goes where downloads go and is listed with them
+async function keepFile(tab, ext, make) {
+  const w = tab.win, name = fileTitle(tab, ext);
+  let file = null;
+  if (settings.downloadAsk && !process.env.SAVANNA_TEST_DRIVER) {
+    file = (await dialog.showSaveDialog(w.base, { defaultPath: path.join(dlDir(), name) })).filePath;
+    if (!file) return null;
+  }
+  try {
+    const buf = await make();
+    fs.mkdirSync(dlDir(), { recursive: true });
+    if (!file) file = uniquePath(dlDir(), name);
+    await fs.promises.writeFile(file, buf);
+    const url = displayUrl(tab);
+    const d = { id: ++dlSeq, name: path.basename(file), path: file, state: 'completed', received: buf.length, total: buf.length, url: '', host: shield.hostOf(url).replace(/^www\./, ''), started: Date.now(), priv: w.isPrivate };
+    downloads.unshift(d); saveDownloads(); broadcastDownloads();
+    if (!w.base.isDestroyed()) w.ui('dlPeek', d.id);
+    return file;
+  } catch (e) {
+    console.warn('[save page]', e.message);
+    tellPage(tab, t('saveFailed'), e.message === 'devtools' ? t('saveNoDevtools') : t('saveFailedHint'));
+    return null;
+  }
+}
+const savePdf = (tab) => keepFile(tab, '.pdf', () => liveWc(tab).printToPDF({ printBackground: !(tab.article && tab.article.on), pageSize: 'A4', margins: { top: 0.4, bottom: 0.4, left: 0.4, right: 0.4 }, generateDocumentOutline: true }));
+const saveShot = (tab, full) => keepFile(tab, '.png', async () => (full ? (await capture.fullPage(liveWc(tab))).png : (await liveWc(tab).capturePage()).toPNG()));
+function pageToolsMenu(w, tab) {
+  const wc = liveWc(tab), url = displayUrl(tab), web = !!wc && /^https?:/.test(url);
+  return [
+    ...(web ? [{ label: t(tab.article && tab.article.on ? 'rdHide' : 'rdShow'), accelerator: 'F9', enabled: !!tab.article, click: () => toggleReader(w) }] : []),
+    ...(web ? [{ label: t(speak.isReading(tab) ? 'spStop' : 'spRead'), click: () => readAloud(w) }] : []),
+    ...(web ? [{ label: t('rlAdd'), accelerator: 'Ctrl+Shift+D', click: () => addToReading(tab) }] : []),
+    { label: t('readingList') + (readingList.unread() ? ` (${readingList.unread()})` : ''), click: () => openPage(w, 'savanna://reading/') },
+    ...(web && tab.video ? [{ label: t('pip'), click: () => togglePip(tab) }] : []),
+    ...(wc ? [{ label: t('savePage'), submenu: [
+      { label: t('savePdf'), click: () => savePdf(tab) },
+      { label: t('saveFull'), enabled: web, click: () => saveShot(tab, true) },
+      { label: t('saveVisible'), click: () => saveShot(tab, false) },
+      { label: t('copyVisible'), click: async () => clipboard.writeImage(await wc.capturePage()) },
+    ] }] : []),
+    { type: 'separator' },
+  ];
+}
+function addToReading(tab, url = displayUrl(tab), title = tab.title) {
+  if (readingList.add(url, title)) tab.win.ui('toast', t('rlAdded'));
+}
+readingList.onChange(() => broadcastPages('reading-changed'));
+ipcMain.on('ui:profilesMenu', (e, x, y) => { const w = W(e); if (w) showMenu(w, profilesMenu(w), x, y); });
+ipcMain.on('ui:reader', (e) => { const w = W(e); if (w) toggleReader(w); });
+ipcMain.on('ui:pip', (e) => { const w = W(e); if (w && w.active) togglePip(w.active); });
+ipcMain.on('ui:readerLook', (e, look) => {
+  const w = W(e); if (!w) return;
+  setSettings({ reader: reader.clean(Object.assign({}, settings.reader, look)) });
+  for (const x of wins) for (const tab of x.tabs) if (tab.article && tab.article.on && liveWc(tab)) reader.restyle(liveWc(tab), settings.reader).catch(() => {});
+});
+ipcMain.on('ui:readerLookOpen', (e) => { const w = W(e); if (w) { w.focusChrome(); w.ui('readerLook', reader.clean(settings.reader)); } });
+
+ipcMain.on('page:dirty', (e) => { const tab = tabOf(e.sender); if (tab) tab.dirty = true; });
+
 function openPage(w, url) {
-  const existing = w.visible().find((x) => x.view.webContents.getURL().startsWith(url));
+  const existing = w.visible().find((x) => displayUrl(x).startsWith(url));
   if (existing) return w.activate(existing);
   const a = w.active;
   if (a && a.view.webContents.getURL().startsWith(NEWTAB)) a.view.webContents.loadURL(url);
@@ -1059,7 +1629,149 @@ function groupMenu(w, x, y) {
   showMenu(w, tpl, x, y);
 }
 
+// ---------------------------------------------------------------- profiles, sites as apps, default browser, processes
+const launched = [];   // UI tests look here instead of starting more browsers
+function launch(args) {
+  if (process.env.SAVANNA_TEST_DRIVER) { launched.push(args); return; }
+  const env = Object.assign({}, process.env);
+  for (const k of ['CHROME_DESKTOP', 'ELECTRON_RUN_AS_NODE', 'XDG_ACTIVATION_TOKEN', 'DESKTOP_STARTUP_ID']) delete env[k];
+  const own = process.argv.slice(1).filter((a) => /^--(ozone|enable-features|disable-features|no-sandbox)/.test(a));
+  require('child_process').spawn(process.execPath, [...own, ...args], { detached: true, stdio: 'ignore', env, cwd: app.getPath('home') }).unref();
+}
+const openProfile = (id, urls = []) => { if (id === (INST.kind === 'profile' ? INST.id : '') && INST.kind !== 'app') { new Win({ urls }); return; } launch([...(id ? [`--savanna-profile=${id}`] : []), ...(urls.length ? urls : ['--new-window'])]); };
+const dataHome = () => process.env.XDG_DATA_HOME || path.join(app.getPath('home'), '.local', 'share');
+const profileList = () => ({ me: INST.kind === 'profile' ? INST.id : '', colors: instances.COLORS, list: instances.profiles(INST.root).map((p) => Object.assign(p, { running: !!instances.running(instances.dirOf(INST.root, 'profile', p.id)) })) });
+function profilesMenu(w) {
+  const { me, list } = profileList();
+  return [
+    { label: t('prDefault'), type: 'checkbox', checked: !me && INST.kind === 'main', click: () => openProfile('') },
+    ...list.map((p) => ({ label: p.name, color: p.color, type: 'checkbox', checked: p.id === me, click: () => openProfile(p.id) })),
+    { type: 'separator' },
+    { label: t('prNew'), click: () => w.askName({ title: t('prNewTitle'), ok: t('tgCreate'), value: '', done: (name) => { const p = instances.addProfile(INST.root, name); if (p) { openProfile(p.id); broadcastPages('settings-changed'); } } }) },
+    { label: t('prManage'), click: () => openPage(w, 'savanna://settings/#profiles') },
+  ];
+}
+// folder of a profile or an app: to the trash, never deleted for good; its keyring entries go as well
+async function dropInstance(kind, id) {
+  const dir = instances.dirOf(INST.root, kind, id);
+  if (instances.running(dir)) throw new Error('running');
+  if (kind === 'app') instances.dropApp(INST.root, dataHome(), id); else instances.dropProfile(INST.root, id);
+  await keyring.wipe(kind[0] + id);
+  if (fs.existsSync(dir)) { if (process.env.SAVANNA_TEST_DRIVER) fs.renameSync(dir, dir + '.trash'); else await shell.trashItem(dir); }
+}
+
+const ICONS_JS = `(async () => { const out = [];
+  for (const l of document.querySelectorAll('link[rel~="icon"], link[rel="apple-touch-icon"], link[rel="apple-touch-icon-precomposed"]')) out.push({ url: l.href, size: Math.max(0, ...(l.getAttribute('sizes') || '').split(/\\s+/).map((s) => parseInt(s) || 0)) || (/apple/.test(l.rel) ? 180 : 16) });
+  const m = document.querySelector('link[rel="manifest"]');
+  let name = ''; if (m) try { const j = await (await fetch(m.href, { credentials: 'include' })).json(); name = j.short_name || j.name || ''; for (const i of j.icons || []) if (!/monochrome/.test(i.purpose || '')) out.push({ url: new URL(i.src, m.href).href, size: Math.max(0, ...String(i.sizes || '').split(/\\s+/).map((s) => parseInt(s) || 0)) }); } catch {}
+  return { name: String(name).slice(0, 60), icons: out.slice(0, 40) }; })()`;
+// the sharpest icon the site offers, as a 256 px PNG; null: the Savanna icon is used
+async function siteIcon(tab) {
+  const wc = liveWc(tab), { nativeImage } = require('electron');
+  const info = await Promise.race([wc.executeJavaScript(ICONS_JS).catch(() => null), new Promise((r) => setTimeout(r, 5000, null))]) || { name: '', icons: [] };
+  const good = info.icons.filter((i) => i && /^https?:/.test(i.url) && !/\.svg(\?|$)/i.test(i.url)).sort((a, b) => Math.min(b.size, 512) - Math.min(a.size, 512)).slice(0, 5);
+  for (const i of good) {
+    try {
+      const r = await tab.win.ses.fetch(i.url, { signal: AbortSignal.timeout(6000) }), buf = Buffer.from(await r.arrayBuffer());
+      const im = r.ok && buf.length < 4e6 ? nativeImage.createFromBuffer(buf) : null;
+      if (im && !im.isEmpty() && im.getSize().width >= 48) return { name: info.name, png: im.resize({ width: 256, height: 256, quality: 'best' }).toPNG() };
+    } catch {}
+  }
+  const f = tab.favicon ? nativeImage.createFromDataURL(tab.favicon) : null;
+  return { name: info.name, png: f && !f.isEmpty() && f.getSize().width >= 32 ? f.resize({ width: 256, height: 256, quality: 'best' }).toPNG() : null };
+}
+async function installSite(w, tab) {
+  const url = displayUrl(tab), { name, png } = await siteIcon(tab);
+  if (w.base.isDestroyed()) return;
+  w.askName({ title: t('apTitle'), ok: t('apAdd'), value: name || String(tab.title || shield.hostOf(url)).split(/ [-–|·] /)[0].slice(0, 40), done: (label) => {
+    const cmd = app.isPackaged && fs.existsSync('/usr/bin/linux-savanna-browser') ? '/usr/bin/linux-savanna-browser' : process.execPath;
+    const o = instances.addApp(INST.root, dataHome(), { name: label, url, png }, [cmd]);
+    if (o) { w.ui('toast', t('apAdded', o.name)); launch([`--savanna-app=${o.id}`]); broadcastPages('settings-changed'); }
+  } });
+}
+
+const DESKTOP = 'linux-savanna-browser.desktop';
+const xdg = (...args) => new Promise((done) => require('child_process').execFile(process.env.SAVANNA_TEST_XDG || 'xdg-settings', args, { timeout: 8000 }, (e, out) => done(e ? null : String(out).trim())));
+page('default:get', async () => { const v = await xdg('get', 'default-web-browser'); return { known: v !== null, on: v === DESKTOP }; });
+page('default:set', async () => { await xdg('set', 'default-web-browser', DESKTOP); return { known: true, on: (await xdg('get', 'default-web-browser')) === DESKTOP }; });
+page('profiles:list', () => profileList());
+page('profiles:add', (_e, name, color) => { const p = instances.addProfile(INST.root, name, color); if (p) openProfile(p.id); return profileList(); });
+page('profiles:update', (_e, id, o) => { instances.updateProfile(INST.root, String(id), o || {}); return profileList(); });
+page('profiles:open', (_e, id) => openProfile(String(id || '')));
+page('profiles:remove', async (_e, id) => { await dropInstance('profile', String(id)); return profileList(); });
+page('apps:list', () => instances.apps(INST.root));
+page('apps:open', (_e, id) => { if (instances.apps(INST.root).some((x) => x.id === id)) launch([`--savanna-app=${id}`]); });
+page('apps:remove', async (_e, id) => { await dropInstance('app', String(id)); return instances.apps(INST.root); });
+
+// Shift+Esc: what each tab costs. PSS (shared memory divided fairly) where the kernel lets us read it.
+function memOf(pid, fallbackKb) {
+  try { const m = /^Pss:\s+(\d+)/m.exec(fs.readFileSync(`/proc/${pid}/smaps_rollup`, 'utf8')); if (m) return m[1] * 1024; } catch {}
+  return fallbackKb * 1024;
+}
+function tasks() {
+  const tabs = new Map();
+  for (const w of wins) for (const tab of w.tabs) { const wc = liveWc(tab); if (wc && !tab.sleep) { const p = wc.getOSProcessId(); if (!tabs.has(p)) tabs.set(p, []); tabs.get(p).push(tab); } }
+  const ui = new Set([...wins].flatMap((w) => [w.chrome, w.status]).filter((v) => v && !v.webContents.isDestroyed()).map((v) => v.webContents.getOSProcessId()));
+  const rows = app.getAppMetrics().map((m) => {
+    const own = tabs.get(m.pid) || [];
+    const kind = own.length ? 'tab' : m.type === 'Browser' ? 'main' : ui.has(m.pid) ? 'ui' : m.type === 'GPU' ? 'gpu' : m.type === 'Tab' ? 'frame' : 'service';
+    return { pid: m.pid, kind, name: own.length ? '' : m.name || m.serviceName || '', tabs: own.map((x) => ({ id: x.id, title: x.title || displayUrl(x) || t('newTab'), favicon: x.favicon, front: x.win.active === x, web: /^https?:/.test(displayUrl(x)) })), cpu: Math.round(m.cpu.percentCPUUsage * 10) / 10, mem: memOf(m.pid, m.memory.workingSetSize) };
+  });
+  return { rows: rows.sort((a, b) => b.mem - a.mem), asleep: [...wins].reduce((n, w) => n + w.tabs.filter((x) => x.sleep).length, 0) };
+}
+page('speech:list', () => ({ voices: speech.installed(), engine: speech.ENGINE.size }));
+page('speech:get', async (_e, id) => { const v = speech.voice(String(id)); if (v) await speech.install(v); return speech.installed(); });
+page('speech:remove', (_e, id) => { if (speak.current && speak.current.voice.id === id) speak.stop(); speech.removeVoice(String(id)); return speech.installed(); });
+page('ext:list', () => extensions.describe());
+page('ext:store', (_e, link) => extensions.fromStore(link));
+page('ext:pick', async (e, kind) => {
+  const w = winOf(e.sender), folder = kind === 'folder';
+  const f = process.env.SAVANNA_TEST_EXT || (await dialog.showOpenDialog(w ? w.base : undefined, folder ? { properties: ['openDirectory'] } : { properties: ['openFile'], filters: [{ name: 'Chrome', extensions: ['crx', 'zip'] }] })).filePaths?.[0];
+  return f ? (folder ? extensions.fromFolder(f) : extensions.fromFile(f)) : null;
+});
+page('ext:accept', (_e, token) => extensions.accept(String(token)));
+page('ext:cancel', (_e, token) => extensions.cancel(String(token)));
+page('ext:enable', (_e, id, on) => extensions.setEnabled(String(id), !!on));
+page('ext:pin', (_e, id, on) => extensions.setPinned(String(id), !!on));
+page('ext:remove', (_e, id) => extensions.remove(String(id)));
+page('ext:options', (_e, id) => extensions.openOptions(String(id)));
+page('ext:update', () => extensions.checkUpdates());
+ipcMain.on('ui:extPress', (e, id, x, y) => { const w = W(e); if (w) extensions.press(String(id), w, { x: Math.round(Number(x) || 0), y: Math.round(Number(y) || 0) }); });
+ipcMain.on('ui:extMenu', (e, id, x, y) => {
+  const w = W(e), r = extensions.data.find((z) => z.id === id); if (!w || !r) return;
+  const d = extensions.describe().find((z) => z.id === id);
+  showMenu(w, [{ label: d.name, enabled: false }, { type: 'separator' }, ...(d.options ? [{ label: t('exOptions'), click: () => extensions.openOptions(id) }] : []),
+    { label: t(r.pinned ? 'exHide' : 'exShow'), click: () => extensions.setPinned(id, !r.pinned) }, { label: t('exManage'), click: () => openPage(w, 'savanna://extensions/') }], x, y, { align: 'right' });
+});
+ipcMain.on('ui:extAll', (e, x, y) => {
+  const w = W(e); if (!w) return;
+  showMenu(w, [...extensions.buttons(w).map((b) => ({ label: b.name, enabled: b.on, click: () => extensions.press(b.id, w, { x, y }) })), { type: 'separator' }, { label: t('exManage'), click: () => openPage(w, 'savanna://extensions/') }], x, y, { align: 'right' });
+});
+page('tasks:list', () => tasks());
+page('tasks:go', (_e, id) => { const tab = findTab(id); if (tab) { tab.win.activate(tab); tab.win.base.focus(); } });
+page('tasks:close', (_e, id) => { const tab = findTab(id); if (tab) userClose(tab); });
+page('tasks:sleep', (_e, id) => { const tab = findTab(id); if (!tab || tab.win.active === tab || !maySleep(tab, Infinity, 0)) return false; sleepTab(tab); return true; });
+
+function appMenu(w, x, y) {
+  const tab = w.active, wc = tab && tab.view.webContents;
+  showMenu(w, [
+    { label: t('apHome'), click: () => tab && wc.loadURL(INST.url) },
+    { label: t('apInBrowser'), enabled: !!tab, click: () => launch([displayUrl(tab)]) },
+    { label: t('copyLink'), enabled: !!tab, click: () => clipboard.writeText(displayUrl(tab)) },
+    { type: 'separator' },
+    { label: t('zoomOut'), accelerator: 'Ctrl+-', enabled: !!tab, click: () => zoom(tab, -1) },
+    { label: t('zoomReset'), accelerator: 'Ctrl+0', enabled: !!tab, click: () => zoom(tab, 0) },
+    { label: t('zoomIn'), accelerator: 'Ctrl+=', enabled: !!tab, click: () => zoom(tab, 1) },
+    { label: t('find'), accelerator: 'Ctrl+F', click: () => w.ui('find') },
+    { label: t('print'), accelerator: 'Ctrl+P', enabled: !!tab, click: () => wc.print() },
+    { type: 'separator' },
+    { label: t('settings'), accelerator: 'Ctrl+,', click: () => openPage(w, 'savanna://settings/') },
+    { label: t('quit'), accelerator: 'Ctrl+Q', click: quitApp },
+  ], x, y, { align: 'right' });
+}
+
 function mainMenu(w, x, y) {
+  if (INST.kind === 'app') return appMenu(w, x, y);
   const tab = w.active, wc = tab && tab.view.webContents;
   const tpl = [
     ...(update.latest ? [{ label: t('updateTo', update.latest.version), click: () => openPage(w, 'savanna://settings/#updates') }, { type: 'separator' }] : []),
@@ -1067,6 +1779,7 @@ function mainMenu(w, x, y) {
     { label: t('newWindow'), accelerator: 'Ctrl+N', click: () => new Win() },
     { label: t('newPrivateWindow'), accelerator: 'Ctrl+Shift+N', click: () => new Win({ isPrivate: true }) },
     { label: t('reopenTab'), accelerator: 'Ctrl+Shift+T', enabled: closedTabs.length > 0, click: () => reopenClosed(w) },
+    { label: t('overview'), accelerator: 'Ctrl+Shift+A', click: () => openOverview(w) },
     { type: 'separator' },
     { label: t('history'), accelerator: 'Ctrl+H', click: () => openPage(w, 'savanna://history/') },
     { label: t('bookmarks'), submenu: [
@@ -1080,9 +1793,10 @@ function mainMenu(w, x, y) {
     ] },
     { label: t('passwords'), click: () => openPage(w, 'savanna://passwords/') },
     { label: t('cardsMenu'), click: () => openPage(w, 'savanna://cards/') },
+    { label: t('bkMenu'), click: () => openPage(w, 'savanna://backup/') },
     { label: t('iphoneMenu'), click: () => openPage(w, 'savanna://iphone/') },
     { label: t('downloads'), accelerator: 'Ctrl+J', click: () => openPage(w, 'savanna://downloads/') },
-    { type: 'separator' },
+    ...(tab ? [{ type: 'separator' }, ...pageToolsMenu(w, tab)] : [{ type: 'separator' }]),
     { label: `${t('zoomOut')}`, accelerator: 'Ctrl+-', enabled: !!tab, click: () => zoom(tab, -1) },
     { label: `${t('zoomReset')} (${wc ? Math.round(wc.getZoomFactor() * 100) : 100}%)`, accelerator: 'Ctrl+0', enabled: !!tab, click: () => zoom(tab, 0) },
     { label: `${t('zoomIn')}`, accelerator: 'Ctrl+=', enabled: !!tab, click: () => zoom(tab, 1) },
@@ -1098,7 +1812,11 @@ function mainMenu(w, x, y) {
     ] : []),
     { label: t('print'), accelerator: 'Ctrl+P', enabled: !!tab, click: () => wc.print() },
     { label: t('fullscreen'), accelerator: 'F11', click: () => w.base.setFullScreen(!w.base.isFullScreen()) },
+    ...(tab && !w.isPrivate && /^https?:/.test(displayUrl(tab)) ? [{ label: t('apMenu'), click: () => installSite(w, tab) }] : []),
     { type: 'separator' },
+    { label: t('prMenu'), submenu: profilesMenu(w) },
+    ...(w.isPrivate ? [] : [{ label: t('exTitle'), click: () => openPage(w, 'savanna://extensions/') }]),
+    { label: t('tkTitle'), accelerator: 'Shift+Esc', click: () => openPage(w, 'savanna://tasks/') },
     { label: t('settings'), accelerator: 'Ctrl+,', click: () => openPage(w, 'savanna://settings/') },
     { label: t('devtools'), accelerator: 'F12', enabled: !!tab, click: () => wc.toggleDevTools() },
     { label: t('about'), click: () => openPage(w, 'savanna://settings/#about') },
@@ -1367,7 +2085,7 @@ async function installUpdate() {
   return update;
 }
 function scheduleUpdateChecks() {
-  if (process.env.SAVANNA_TEST_DRIVER) return;
+  if (process.env.SAVANNA_TEST_DRIVER || INST.kind !== 'main') return;
   const tick = () => { if (settings.updateCheck) checkUpdates(); };
   setTimeout(tick, 15000);
   setInterval(tick, 12 * 3600 * 1000);
@@ -1397,17 +2115,13 @@ ipcMain.on('ui:reload', (e, hard) => { const w = W(e); const wc = AWC(w); if (!w
 ipcMain.on('ui:stop', (e) => { const w = W(e); AWC(w) && AWC(w).stop(); });
 ipcMain.on('ui:newTab', (e) => { const w = W(e); w && w.addTab(NEWTAB); });
 ipcMain.on('ui:activate', (e, id) => { const w = W(e); w && w.activate(w.tabs.find((x) => x.id === id)); });
-ipcMain.on('ui:close', (e, id) => { const w = W(e); const tab = w && w.tabs.find((x) => x.id === id); if (tab) w.closeTab(tab); });
+ipcMain.on('ui:close', (e, id) => { const w = W(e); const tab = w && findTab(id, w); if (tab) userClose(tab); });
 ipcMain.on('ui:moveTab', (e, id, index) => {
   const w = W(e); if (!w) return;
-  const vis = w.visible();
-  const tab = vis.find((x) => x.id === id); if (!tab) return;
-  const from = vis.indexOf(tab);
-  const target = vis[Math.max(0, Math.min(index, vis.length - 1))];
-  if (!target || target === tab) return;
-  w.tabs.splice(w.tabs.indexOf(tab), 1);
-  const at = w.tabs.indexOf(target);
-  w.tabs.splice(from < index ? at + 1 : at, 0, tab);   // moving right lands after the target, left before it
+  const vis = w.visible(), target = vis[Math.max(0, Math.min(index, vis.length - 1))];
+  if (!target) return;
+  const strip = new Set(vis);
+  w.tabs = [...tabGroups.move(vis, id, target.id), ...w.tabs.filter((x) => !strip.has(x))];
   w.pushState();
 });
 ipcMain.on('ui:mute', (e, id) => { const w = W(e); const tab = w && w.tabs.find((x) => x.id === id); if (tab) { tab.view.webContents.setAudioMuted(!tab.view.webContents.isAudioMuted()); w.pushState(); } });
@@ -1420,14 +2134,25 @@ ipcMain.on('ui:tabMenu', (e, id, x, y) => {
     { label: t('duplicateTab'), click: () => w.addTab(wc.getURL(), { index: w.tabs.indexOf(tab) + 1 }) },
     { label: wc.isAudioMuted() ? t('unmuteTab') : t('muteTab'), click: () => { wc.setAudioMuted(!wc.isAudioMuted()); w.pushState(); } },
     { label: t('muteOthers'), enabled: otherAudible(tab), click: () => muteOthers(tab) },
+    { label: t(tab.pinned ? 'unpinTab' : 'pinTab'), click: () => setPinned(w, tab, !tab.pinned) },
+    { label: t('stackMenu'), submenu: [
+      ...w.stacks.filter((s) => s.id !== tab.stack && stackTabs(w, s.id).length).map((s) => ({ label: s.name || `${t('stackNoName')} (${t('color_' + s.color).toLowerCase()})`, color: s.color, click: () => addToStack(w, tab, s.id) })),
+      { type: 'separator' },
+      { label: t('stackNew'), click: () => newStack(w, tab) },
+    ] },
+    ...(tab.stack ? [{ label: t('stackLeave'), click: () => { tab.stack = null; w.pushState(); } }] : []),
     { label: t('tgMoveTo'), submenu: [
       ...[{ id: null, name: t('tgDefault') }, ...w.groups].filter((g) => g.id !== tab.group).map((g) => ({ label: g.name, click: () => w.moveToGroup(tab, g.id) })),
       { type: 'separator' },
       { label: t('tgNewEllipsis'), click: () => w.askName({ title: t('tgNameTitle'), ok: t('tgCreate'), value: t('tgDefaultName', w.groups.length + 1),
         done: (name) => { if (name == null) return; const g = w.newGroup(name, false); w.moveToGroup(tab, g.id); } }) },
     ] },
+    ...(w.tabs.length > 1 ? [{ label: t('toNewWindow'), click: () => new Win({ isPrivate: w.isPrivate, adopt: tab }) }] : []),
+    ...([...wins].some((x) => x !== w && x.ses === w.ses) ? [{ label: t('toWindow'), submenu: [...wins].filter((x) => x !== w && x.ses === w.ses).map((x) => ({ label: windowName(x), click: () => moveTabTo(tab, x) })) }] : []),
     { type: 'separator' },
-    { label: t('closeTab'), accelerator: 'Ctrl+W', click: () => w.closeTab(tab) },
+    { label: t('closeOthers'), enabled: w.visible().some((x) => x !== tab && !x.pinned), click: () => { w.activate(tab); for (const x of w.visible()) if (x !== tab && !x.pinned) userClose(x); } },
+    { label: t('closeRight'), enabled: w.visible().slice(w.visible().indexOf(tab) + 1).some((x) => !x.pinned), click: () => { for (const x of w.visible().slice(w.visible().indexOf(tab) + 1)) if (!x.pinned) userClose(x); } },
+    { label: t('closeTab'), accelerator: 'Ctrl+W', click: () => userClose(tab) },
   ], x, y);
 });
 // "Mute other tabs" (Safari/Chrome): every other tab in every window that plays (or may play) sound goes quiet
@@ -1594,7 +2319,8 @@ ipcMain.handle('ui:suggest', (e, q) => {
     }
     hist.sort((a, b) => (b.v - a.v) || (b.l - a.l));
   }
-  let items = [...bm, ...hist.slice(0, 6 - Math.min(bm.length, 3))];
+  const own = searchUrl(q, true), eng = own && settings.searchCustom.find((x) => x.key === q.split(/\s+/)[0]);
+  let items = [...(own ? [{ url: own, title: `${eng.name}: ${q.slice(eng.key.length).trim()}`, kind: 'search' }] : []), ...bm, ...hist.slice(0, 6 - Math.min(bm.length, 3))];
   if (top) {
     items = items.filter((x) => x.url !== top.url);
     top.title = top.title || (items.find((x) => x.url.startsWith(top.url)) || {}).title || '';
@@ -1621,6 +2347,14 @@ function page(name, fn) {
 }
 // ---- passwords: page side (autofill + offer to save). The origin always comes from the frame, never from the page.
 const frameOrigin = (e) => { try { const o = e.senderFrame.origin; return /^https?:\/\//.test(o) ? o : null; } catch { return null; } };
+// a frame with a page of another site somewhere above it (an embedded sign-in window, but also anything an ad brings)
+const foreignFrame = (e) => {
+  try {
+    const own = shield.site(new URL(e.senderFrame.origin).hostname);
+    for (let f = e.senderFrame.parent; f; f = f.parent) if (!/^https?:/.test(f.origin) || shield.site(new URL(f.origin).hostname) !== own) return true;
+    return false;
+  } catch { return true; }
+};
 ipcMain.handle('page:pwQuery', (e) => {
   const o = frameOrigin(e);
   if (!o || !settings.autofillPasswords || !tabOf(e.sender) || !passwords.status().available) return [];
@@ -1641,12 +2375,12 @@ ipcMain.handle('page:pwFill', async (e, id) => {
 // ---- payment cards: only for secure frames (https, or localhost), only after the system password
 const secureFrame = (e) => { try { const u = new URL(e.senderFrame.url); return u.protocol === 'https:' || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname); } catch { return false; } };
 ipcMain.handle('page:cardQuery', (e) => {
-  if (!settings.cardAutofill || !secureFrame(e) || !tabOf(e.sender)) return [];
+  if (!settings.cardAutofill || !secureFrame(e) || e.senderFrame.parent || !tabOf(e.sender)) return [];   // never inside frames
   return cards.list().map((c) => ({ id: c.id, label: `${c.nickname || c.brand} •••• ${c.last4}`,
     exp: `${String(c.expMonth).padStart(2, '0')}/${String(c.expYear).slice(-2)}`, holder: c.holder }));
 });
 ipcMain.handle('page:cardFill', async (e, id) => {
-  if (!settings.cardAutofill || !secureFrame(e) || !tabOf(e.sender)) return null;
+  if (!settings.cardAutofill || !secureFrame(e) || e.senderFrame.parent || !tabOf(e.sender)) return null;
   const c = cards.list().find((x) => x.id === id);
   if (!c || !(await verifyUser())) return null;
   const number = await cards.number(id).catch(() => null);
@@ -1679,12 +2413,14 @@ ipcMain.handle('page:otpFill', async (e, id) => {
 ipcMain.on('page:pwChosen', (e, id) => {
   const o = frameOrigin(e); const tab = tabOf(e.sender);
   if (!o || !tab || !passwords.forOrigin(o, shield.site).some((x) => x.id === id)) return;
-  tab.pwChosen = { id, site: shield.site(new URL(o).hostname), t: Date.now() };
+  tab.pwChosen = { id, site: shield.site(new URL(o).hostname), frame: e.senderFrame.frameTreeNodeId, t: Date.now() };
 });
 ipcMain.handle('page:pwChosenFill', async (e) => {
   const o = frameOrigin(e); const tab = tabOf(e.sender);
   const c = tab && tab.pwChosen;
   if (!o || !c || Date.now() - c.t > 180000 || shield.site(new URL(o).hostname) !== c.site) return null;
+  // nobody clicks anything for this step, so an embedded frame gets it only if the account was chosen in that very frame
+  if (foreignFrame(e) && e.senderFrame.frameTreeNodeId !== c.frame) return null;
   tab.pwChosen = null;
   const entry = passwords.list().find((x) => x.id === c.id);
   let pw = null;
@@ -1793,18 +2529,33 @@ function toggleDarkForSite(w) {
   applyDarkEverywhere();
 }
 
-ipcMain.on('page:config', (e) => {
-  let top = '';
-  try { top = e.senderFrame.top.url; } catch {}
+// the address a frame belongs to: empty and srcdoc frames are part of the page that made them
+function frameUrl(f) {
+  for (; f; f = f.parent) {
+    const u = String(f.url || '').replace(/^blob:/, '');
+    if (/^https?:/.test(u)) return u;
+  }
+  return '';
+}
+function pageConfig(e) {
+  const f = e.senderFrame, top = f.top.url, own = frameUrl(f);
   const s = shield.site(shield.hostOf(top));
-  const seed = (SEED ^ crypto.createHash('sha1').update(s).digest().readUInt32LE(0)) >>> 0;
-  const signin = shield.isSignInHost(top) || shield.isSignInHost(e.senderFrame && e.senderFrame.url);   // keep Google sign-in untouched
+  const seed = (SEED ^ crypto.createHash('sha1').update(s).digest().readUInt32LE(0)) >>> 0;   // the same in every frame of a page
+  const signin = shield.isSignInHost(top) || shield.isSignInHost(own);   // keep Google sign-in untouched
+  const alone = !!f.parent && leaveFrameAlone(top, own);
   const host = shield.hostOf(top);
-  const hide = !e.senderFrame.parent && /^https?:/.test(top) && Array.isArray(hiddenItems[host]) ? hiddenItems[host] : [];
-  e.returnValue = { hide, gpc: settings.gpc && !signin, fp: settings.fingerprint && !!s && !internal(top) && !signin, seed, dark: !!s && /^https?:/.test(top) && darkForUrl(top) && !signin,
-    pw: /^https?:/.test(e.senderFrame.url || '') && (settings.autofillPasswords || settings.savePasswords),
+  const hide = !f.parent && /^https?:/.test(top) && Array.isArray(hiddenItems[host]) ? hiddenItems[host] : [];
+  return { hide, gpc: settings.gpc && !signin, fp: settings.fingerprint && !!s && !internal(top) && !signin && !alone, seed,
+    inner: !signin && !alone && !isPaymentPage(top),   // also patch the empty frames this one makes
+    ask: !f.parent && !signin && originOf(top) ? permsFor(e.sender.session).undecided(top) : null,
+    dark: !f.parent && !!s && /^https?:/.test(top) && darkForUrl(top) && !signin,
+    pw: /^https?:/.test(f.url || '') && (settings.autofillPasswords || settings.savePasswords),
     str: { strong: t('pwStrong'), otpFill: t('otpFill'), otpHead: t('otpHead') },
     shown: (() => { const tb = tabOf(e.sender); return !tb || tb.everShown !== false; })() };
+}
+ipcMain.on('page:config', (e) => {
+  // the page waits for this answer: a frame that is already gone (senderFrame null) must get one as well
+  try { e.returnValue = pageConfig(e); } catch { e.returnValue = {}; }
 });
 page('strings', () => i18n.table());
 page('bookmarks:get', () => bookmarks.get());
@@ -1847,7 +2598,7 @@ page('import:html', async (e) => {
   const label = /Safari/i.test(html.slice(0, 2000)) || /com\.apple\./.test(html) ? 'Safari' : path.basename(r.filePaths[0]);
   return runImport({ kind: 'html', path: r.filePaths[0] }, label);
 });
-page('settings:get', () => ({ settings, search: Object.fromEntries(Object.entries(SEARCH).map(([k, v]) => [k, v.name])) }));
+page('settings:get', () => ({ settings, search: Object.fromEntries(Object.entries(engines()).map(([k, v]) => [k, v.name])) }));
 page('settings:set', (_e, patch) => setSettings(patch));
 page('downloads:dir', () => ({ dir: dlDir(), custom: !!settings.downloadDir && dlDir() === settings.downloadDir }));
 page('downloads:pickDir', async (e) => {
@@ -2077,14 +2828,17 @@ page('icloud:status', async () => {
   }
   return { available: icloud.available(), appleId: settings.icloudAppleId, state: st, auto: settings.icloudAutoCheck };
 });
+let lastAppleId = '';   // another account: what was sent to the first one does not count
 page('icloud:login', async (_e, appleId, password) => {
   appleId = String(appleId || '').trim();
   if (!appleId || !password) return { ok: false, error: 'missing' };
   const r = await icloud.connect(appleId, String(password));
-  if (r.ok) setSettings({ icloudAppleId: appleId });
+  lastAppleId = lastAppleId || settings.icloudAppleId;
+  if (r.ok && appleId !== lastAppleId) { if (lastAppleId) setSettings({ profileLastUpload: 0 }); mayReplace.delete('icloud'); lastAppleId = appleId; }
+  if (r.ok) { setSettings({ icloudAppleId: appleId, icloudUploadError: '' }); backupAfterLogin(); }
   return r;
 });
-page('icloud:verify', async (_e, code) => icloud.verify(String(code || '').replace(/\D/g, '')));
+page('icloud:verify', async (_e, code) => { const r = await icloud.verify(String(code || '').replace(/\D/g, '')); if (r.ok) backupAfterLogin(); return r; });
 page('icloud:list', async () => icloud.list(settings.icloudAppleId));
 page('icloud:fetch', async (_e, name) => {
   const dest = path.join(icloudCache(), 'export.zip');
@@ -2096,7 +2850,7 @@ page('icloud:fetch', async (_e, name) => {
   if (!settings.icloudSeen.includes(name)) setSettings({ icloudSeen: [...settings.icloudSeen, name].slice(-50) });
   return { ok: true, file: name, counts: safariExport.count(data), files: data.files, ignored: data.ignored.length };
 });
-page('icloud:logout', () => { icloud.logout(icloudSession()); setSettings({ icloudAppleId: '' }); return true; });
+page('icloud:logout', () => { lastAppleId = settings.icloudAppleId || lastAppleId; icloud.logout(icloudSession()); setSettings({ icloudAppleId: '', icloudUploadError: '' }); return true; });
 async function icloudAutoCheck() {
   if (!settings.icloudAutoCheck || !settings.icloudAppleId || !icloud.available()) return;
   const r = await icloud.list(settings.icloudAppleId);
@@ -2113,7 +2867,8 @@ async function icloudAutoCheck() {
 // ---- encrypted Savanna profile (backup / restore)
 const PROFILE_SETTINGS = ['search', 'shield', 'shieldPolish', 'shieldCookies', 'phishing', 'httpsOnly', 'thirdPartyCookies', 'fingerprint', 'stripTracking', 'gpc', 'restoreSession', 'confirmClose',
   'bookmarksBar', 'doh', 'language', 'updateCheck', 'savePasswords', 'autofillPasswords', 'darkMode', 'darkToggled'];
-const profileFile = () => { const d = path.join(store.dir(), 'profile-backup'); fs.mkdirSync(d, { recursive: true, mode: 0o700 }); return path.join(d, 'Savanna Profile.savanna'); };
+const profileFile = () => { const d = path.join(store.dir(), 'profile-backup'); fs.mkdirSync(d, { recursive: true, mode: 0o700 }); const f = path.join(d, 'Kopia zapasowa Savanny.savanna'), old = path.join(d, 'Savanna Profile.savanna');   // the name up to 0.9.3
+  if (!fs.existsSync(f) && fs.existsSync(old)) try { fs.renameSync(old, f); } catch { return old; } return f; };
 async function profileKey() {
   const s = await keyring.getKey('profile-key');
   if (!s) return null;
@@ -2134,11 +2889,46 @@ async function profileSnapshot() {
     cards: passwords.status().available ? await cards.allWithNumbers() : [],
     never: passwords.neverList(),
     shieldAllow: shield.allowedSites(),
-    permissions,
+    permissions: perms.data,
+    reading: readingList.data,
   };
 }
+// ---- where the backup goes besides this computer
+const myProfile = () => (INST.kind === 'profile' ? INST.name : '');
+const backupName = () => places.names(i18n.lang(), myProfile());
+const gdAccount = async () => ({ token: await keyring.getKey('gdrive-token'), folder: settings.gdriveFolder || backupName().dir, folderId: settings.gdriveFolderId });
+const PLACES = {
+  icloud: {
+    on: () => !!settings.icloudAppleId && icloud.available(), want: () => settings.profileUploadICloud, last: 'profileLastUpload', error: 'icloudUploadError',
+    list: () => icloud.profileList(settings.icloudAppleId),
+    send: () => icloud.profileUpload(settings.icloudAppleId, profileFile(), backupName()),
+    get: (f, dest) => icloud.profileDownload(settings.icloudAppleId, f, dest),
+  },
+  gdrive: {
+    on: () => settings.gdriveOn && gdrive.available(), want: () => settings.gdriveUpload, last: 'gdriveLastUpload', error: 'gdriveUploadError',
+    list: async () => { const a = await gdAccount(); return a.token ? gdrive.list(a) : { ok: false, error: 'login_required' }; },
+    send: async () => { const a = await gdAccount(); if (!a.token) return { ok: false, error: 'login_required' }; const r = await gdrive.send(a, profileFile(), backupName().name); if (r.ok) setSettings({ gdriveFolder: a.folder, gdriveFolderId: r.folderId || '' }); return r; },
+    get: async (f, dest) => gdrive.fetchTo(await gdAccount(), f, dest),
+  },
+};
+const sending = new Set(), mayReplace = new Set();   // mayReplace: the user said so, or the backup from there was restored here
+async function sendBackup(id) {
+  const p = PLACES[id]; if (!p || !p.on() || !p.want() || sending.has(id) || !fs.existsSync(profileFile())) return null;
+  sending.add(id); broadcastPages('settings-changed');
+  let r;
+  try {
+    const made = settings.profileLastBackup;
+    // the first time: a backup of another computer (or of Savanna before a reinstall) may be there, never write over it unasked
+    if (!settings[p.last] && !mayReplace.has(id)) { const l = await p.list(); r = !l.ok ? l : places.pick(l.files, myProfile()) ? { ok: false, error: 'exists' } : null; }
+    if (!r) r = await p.send();
+    setSettings(r.ok ? { [p.last]: Math.max(Date.now(), made), [p.error]: '' } : { [p.error]: r.error || 'other' });
+    if (!r.ok) console.warn('[backup]', id, r.error, r.detail || '');
+  } catch (e) { r = { ok: false, error: 'other' }; setSettings({ [p.error]: 'other' }); console.warn('[backup]', id, e.message); }
+  finally { sending.delete(id); broadcastPages('settings-changed'); }
+  return r;
+}
 let backupRunning = null;
-function backupProfile({ upload = settings.profileUploadICloud } = {}) {
+function backupProfile({ upload = true } = {}) {
   if (backupRunning) return backupRunning;
   backupRunning = (async () => {
     const key = await profileKey();
@@ -2146,38 +2936,67 @@ function backupProfile({ upload = settings.profileUploadICloud } = {}) {
     const snap = await profileSnapshot();
     const buf = profile.encrypt(snap, key, { created: snap.created, app: pkg.version });
     profile.writeFile(profileFile(), buf);
-    const out = { local: true, uploaded: null, created: snap.created, summary: profile.summary(snap) };
+    const out = { local: true, created: snap.created, summary: profile.summary(snap), places: {} };
     snap.passwords.length = 0;
     snap.cards.length = 0;
     setSettings({ profileLastBackup: snap.created });
-    if (upload && settings.icloudAppleId && icloud.available()) {
-      const r = await icloud.profileUpload(settings.icloudAppleId, profileFile());
-      out.uploaded = r.ok ? true : r.error || 'error';
-      if (r.ok) setSettings({ profileLastUpload: Date.now() });
-    }
+    if (upload) await Promise.all(Object.keys(PLACES).map(async (id) => { const r = await sendBackup(id); if (r) out.places[id] = r.ok ? true : r.error; }));
     return out;
-  })().finally(() => { backupRunning = null; });
+  })().finally(() => { backupRunning = null; broadcastPages('settings-changed'); });
   return backupRunning;
 }
+const behind = (id) => PLACES[id].on() && PLACES[id].want() && settings[PLACES[id].last] < settings.profileLastBackup;
+// just connected to iCloud: put the backup there now, not at the next daily run
+function backupAfterLogin() { if (icloud.state() === 'ready' && settings.profileEnabled) sendBackup('icloud'); }
 function scheduleProfileBackups() {
   if (process.env.SAVANNA_TEST_DRIVER) return;
-  const tick = () => {
-    if (settings.profileEnabled && Date.now() - settings.profileLastBackup > 20 * 3600 * 1000) backupProfile().catch((e) => console.warn('[profile]', e.message));
+  const tick = async () => {
+    if (!settings.profileEnabled) return;
+    const before = Object.keys(PLACES).filter((id) => settings[PLACES[id].error]);
+    try {
+      if (Date.now() - settings.profileLastBackup > 20 * 3600 * 1000) await backupProfile();
+      else for (const id of Object.keys(PLACES)) if (behind(id) && !['exists', 'registration'].includes(settings[PLACES[id].error])) await sendBackup(id);
+    } catch (e) { console.warn('[profile]', e.message); return; }
+    // a backup that stopped arriving must not go unnoticed; being offline passes by itself
+    const bad = Object.keys(PLACES).filter((id) => behind(id) && settings[PLACES[id].error] && settings[PLACES[id].error] !== 'offline' && !before.includes(id));
+    if (bad.length && Notification.isSupported()) {
+      const n = new Notification({ title: t('bkNoteTitle'), body: t('bkNoteBody', bad.map((id) => t(id === 'icloud' ? 'bkICloud' : 'bkGDrive')).join(', ')), icon: ICON() });
+      n.on('click', () => { const w = lastFocused || [...wins][0]; if (w) { openPage(w, 'savanna://backup/'); w.base.focus(); } });
+      n.show();
+    }
   };
   setTimeout(tick, 5 * 60 * 1000);
   setInterval(tick, 3 * 3600 * 1000);
 }
 page('profile:status', async () => {
   await passwords.init();
-  let icloudInfo = null;
-  if (settings.icloudAppleId && icloud.available() && icloud.state() === 'ready') {
-    const r = await icloud.profileInfo(settings.icloudAppleId);
-    icloudInfo = r.ok ? r : null;
-  }
-  return { enabled: settings.profileEnabled && !!(await profileKey()), lastBackup: settings.profileLastBackup, lastUpload: settings.profileLastUpload,
-    upload: settings.profileUploadICloud, icloud: { appleId: settings.icloudAppleId, state: icloud.state(), available: icloud.available(), file: icloudInfo },
-    keyring: passwords.status().available };
+  const place = (id) => ({ connected: id === 'icloud' ? !!settings.icloudAppleId : settings.gdriveOn, want: PLACES[id].want(), last: settings[PLACES[id].last], error: settings[PLACES[id].error], busy: sending.has(id), behind: behind(id) });
+  return { enabled: settings.profileEnabled && !!(await profileKey()), last: settings.profileLastBackup, busy: !!backupRunning, file: fs.existsSync(profileFile()), keyring: passwords.status().available,
+    icloud: Object.assign(place('icloud'), { available: icloud.available(), account: settings.icloudAppleId, state: icloud.state(), folder: backupName().dir }),
+    gdrive: Object.assign(place('gdrive'), { available: gdrive.available(), account: settings.gdriveAccount, folder: settings.gdriveFolder || backupName().dir }) };
 });
+page('backup:want', (_e, id, on) => { const k = { icloud: 'profileUploadICloud', gdrive: 'gdriveUpload' }[id]; if (!k) return; setSettings({ [k]: !!on, [PLACES[id].error]: '' }); if (on && settings.profileEnabled) sendBackup(id); });
+page('backup:send', (_e, id, replace) => { if (replace === true && PLACES[id]) mayReplace.add(id); return sendBackup(id); });
+page('backup:show', () => shell.showItemInFolder(profileFile()));
+page('gdrive:login', async (e) => {
+  if (!gdrive.available()) return { ok: false, error: 'no_rclone' };
+  const from = tabOf(e.sender), w = from && from.win; if (!w) return { ok: false, error: 'other' };
+  let tab = null;
+  const r = await gdrive.signIn((url) => { tab = w.addTab(url); tab.view.webContents.once('destroyed', () => gdrive.cancel()); });
+  if (tab && w.tabs.includes(tab)) w.closeTab(tab);
+  if (w.tabs.includes(from)) w.activate(from);
+  if (!r.ok) return r;
+  await keyring.storeKey('gdrive-token', r.token);
+  const acc = { token: r.token, folder: '', folderId: '' }, who = await gdrive.account(acc), l = await gdrive.list(acc);
+  const found = l.ok ? places.pick(l.files, myProfile()) : null, same = !!who && who === settings.gdriveAccount;
+  if (!same) mayReplace.delete('gdrive');
+  setSettings(Object.assign({ gdriveOn: true, gdriveAccount: who, gdriveUploadError: '' }, same ? {} : { gdriveLastUpload: 0, gdriveFolder: found ? found.dir : '', gdriveFolderId: found ? found.dirId : '' }));
+  return { ok: true, folder: settings.gdriveFolder || backupName().dir, found: !!found && !same };
+});
+page('gdrive:cancel', () => gdrive.cancel());
+page('gdrive:folder', (_e, name) => { const f = places.folder(name) || backupName().dir; if (f !== settings.gdriveFolder) setSettings({ gdriveFolder: f, gdriveFolderId: '', gdriveUploadError: '' }); return settings.profileEnabled ? sendBackup('gdrive') : null; });
+// Only our copy of the token goes. Google is not told: with rclone's registration that would sign out other programs using rclone.
+page('gdrive:logout', async () => { gdrive.cancel(); await keyring.deleteKey('gdrive-token'); setSettings({ gdriveOn: false, gdriveUploadError: '' }); return true; });
 page('profile:setup', async (_e, password) => {
   if (String(password || '').length < 10) throw new Error('short-password');
   await saveProfileKey(await profile.newKey(password));
@@ -2185,12 +3004,12 @@ page('profile:setup', async (_e, password) => {
   return backupProfile();
 });
 page('profile:backupNow', () => backupProfile());
-page('profile:setUpload', (_e, on) => setSettings({ profileUploadICloud: !!on }));
 page('profile:saveAs', async (e) => {
   await backupProfile({ upload: false });
+  for (const id of Object.keys(PLACES)) sendBackup(id);
   const w = winOf(e.sender);
   const target = process.env.SAVANNA_TEST_PROFILE_SAVEAS || (await dialog.showSaveDialog(w ? w.base : undefined, {
-    defaultPath: path.join(app.getPath('documents'), 'Savanna Profile.savanna'), filters: [{ name: 'Savanna profile', extensions: ['savanna'] }] })).filePath;
+    defaultPath: path.join(app.getPath('documents'), backupName().name), filters: [{ name: t('profTitle'), extensions: ['savanna'] }] })).filePath;
   if (!target) return null;
   fs.copyFileSync(profileFile(), target);
   fs.chmodSync(target, 0o600);
@@ -2199,27 +3018,32 @@ page('profile:saveAs', async (e) => {
 page('profile:disable', async () => {
   await keyring.deleteKey('profile-key');
   try { fs.rmSync(profileFile(), { force: true }); } catch {}
-  setSettings({ profileEnabled: false, profileLastBackup: 0 });
+  setSettings({ profileEnabled: false, profileLastBackup: 0, icloudUploadError: '', gdriveUploadError: '' });
   return true;
 });
-let restoreBuf = null, restoreData = null, restorePassword = null;
+let restoreBuf = null, restoreData = null, restorePassword = null, restoreFrom = '';
 page('profile:openFile', async (e) => {
   const w = winOf(e.sender);
   const f = process.env.SAVANNA_TEST_PROFILE_OPEN || (await dialog.showOpenDialog(w ? w.base : undefined, { properties: ['openFile'],
-    filters: [{ name: 'Savanna profile', extensions: ['savanna'] }] })).filePaths?.[0];
+    filters: [{ name: t('profTitle'), extensions: ['savanna'] }] })).filePaths?.[0];
   if (!f) return null;
-  restoreBuf = fs.readFileSync(f);
+  restoreBuf = fs.readFileSync(f); restoreFrom = '';
   const { header } = profile.readHeader(restoreBuf);
   return { ok: true, created: header.created, app: header.app, source: 'file' };
 });
-page('profile:openICloud', async () => {
-  const dest = path.join(icloudCache(), 'profile.savanna');
-  const r = await icloud.profileDownload(settings.icloudAppleId, dest);
-  if (!r.ok) return r;
-  restoreBuf = fs.readFileSync(dest);
-  fs.rmSync(dest, { force: true });
+page('profile:openPlace', async (_e, id) => {
+  const p = PLACES[id];
+  if (id === 'local') { if (!fs.existsSync(profileFile())) return { ok: false, error: 'none' }; restoreBuf = fs.readFileSync(profileFile()); }
+  else {
+    if (!p || !p.on()) return { ok: false, error: 'login_required' };
+    const l = await p.list(); if (!l.ok) return l;
+    const f = places.pick(l.files, myProfile()); if (!f) return { ok: false, error: 'none' };
+    const dest = path.join(icloudCache(), 'profile.savanna'), r = await p.get(f, dest); if (!r.ok) return r;
+    restoreBuf = fs.readFileSync(dest); fs.rmSync(dest, { force: true });
+  }
+  restoreFrom = id;
   const { header } = profile.readHeader(restoreBuf);
-  return { ok: true, created: header.created, app: header.app, source: 'icloud' };
+  return { ok: true, created: header.created, app: header.app, source: id };
 });
 page('profile:unlock', async (_e, password) => {
   if (!restoreBuf) throw new Error('no-file');
@@ -2240,6 +3064,7 @@ page('profile:restore', async (_e, opts = {}) => {
         items: d.bookmarks.other.children, barItems: d.bookmarks.bar.children });
     }
   }
+  if (opts.bookmarks && Array.isArray(d.reading)) for (const x of [...d.reading].reverse()) if (x && !readingList.has(x.url) && readingList.add(x.url, x.title) && x.read) readingList.setRead(x.url);
   if (opts.passwords && Array.isArray(d.passwords)) {
     await passwords.init();
     out.passwords = await passwords.importEntries(d.passwords, 'profile');
@@ -2252,8 +3077,7 @@ page('profile:restore', async (_e, opts = {}) => {
   if (opts.settings && d.settings) {
     setSettings(Object.fromEntries(Object.entries(d.settings).filter(([k]) => PROFILE_SETTINGS.includes(k))));
     shield.addAllowedSites(d.shieldAllow);
-    for (const [k, v] of Object.entries(d.permissions || {})) if (!(k in permissions) && typeof v === 'boolean') permissions[k] = v;
-    store.saveSoon('permissions.json', () => permissions);
+    for (const { origin, perms: got } of new Perms(d.permissions || {}).list()) for (const [k, v] of Object.entries(got)) if (perms.get(origin, k) === undefined) perms.set(origin, k, v);
     out.settings = true;
   }
   // keep backing up with the same profile password on this computer
@@ -2264,7 +3088,9 @@ page('profile:restore', async (_e, opts = {}) => {
     await saveProfileKey({ key, salt });
     setSettings({ profileEnabled: true });
     out.backupsOn = true;
+    setTimeout(() => backupProfile().catch((e) => console.warn('[profile]', e.message)), 0);
   }
+  if (PLACES[restoreFrom]) mayReplace.add(restoreFrom);   // its content is here now
   if (d.passwords) d.passwords.length = 0;
   if (d.cards) d.cards.length = 0;
   restoreData = null; restoreBuf = null; restorePassword = null;
@@ -2280,15 +3106,33 @@ page('iphone:trash', async () => {
 page('update:get', () => update);
 page('update:check', () => checkUpdates());
 page('update:install', () => installUpdate());
-page('clearData', async () => {
-  const ses = session.fromPartition('persist:savanna');
-  await ses.clearStorageData();
-  await ses.clearCache();
-  await ses.clearAuthCache();
-  history.clear(); saveHistory();
-  closedTabs.length = 0;
+page('perms:list', () => perms.list());
+page('perms:remove', (_e, origin) => { perms.forget(origin); return perms.list(); });
+page('spell:langs', () => session.fromPartition('persist:savanna').availableSpellCheckerLanguages);
+page('reading:list', (_e, q) => readingList.list(q));
+page('reading:remove', (_e, url) => readingList.remove(String(url)));
+page('reading:setRead', (_e, url, on) => readingList.setRead(String(url), !!on));
+page('closeTab', (e) => { const tab = tabOf(e.sender); if (tab) tab.win.closeTab(tab); });
+// What to clear, and how far back. Chromium cannot delete cookies by age, so with a time range the data of the sites opened
+// in that time goes (cookies, sign-ins, storage), and nothing of the others.
+async function clearBrowsing({ since = 0, history: hist = true, site = true, cache = true, downloads: dl = false, closed = true, perms: pm = false } = {}) {
+  const ses = session.fromPartition('persist:savanna'), from = Number(since) || 0;
+  if (site) {
+    const kinds = ['cookies', 'localStorage', 'indexedDB', 'serviceWorkers', 'fileSystems', 'webSQL', 'backgroundFetch'];
+    if (!from) { await ses.clearStorageData(); await ses.clearAuthCache(); }
+    else {
+      const origins = [...new Set([...history].filter(([, h]) => h.l >= from).map(([u]) => originOf(u)).filter((o) => /^https?:/.test(o)))];
+      for (let i = 0; i < origins.length; i += 50) await ses.clearData({ dataTypes: kinds, origins: origins.slice(i, i + 50), originMatchingMode: 'third-parties-included' });
+    }
+  }
+  if (cache) { await ses.clearCache(); await ses.clearCodeCaches({}).catch(() => {}); }
+  if (hist) { for (const [u, h] of [...history]) if (!from || h.l >= from) history.delete(u); saveHistory(); broadcastPages('history-changed'); }
+  if (closed) closedTabs.length = 0;
+  if (dl) { for (let i = downloads.length - 1; i >= 0; i--) if (downloads[i].state !== 'progressing' && downloads[i].started >= from) downloads.splice(i, 1); saveDownloads(); broadcastDownloads(); }
+  if (pm) for (const { origin } of perms.list()) perms.forget(origin);
   return true;
-});
+}
+page('clearData', (_e, opts) => clearBrowsing(opts || {}));
 page('history:list', (_e, q) => {
   const ql = String(q || '').toLowerCase().trim();
   return [...history.entries()]
@@ -2349,12 +3193,14 @@ function broadcastPages(channel, ...args) {
 passwords.onChange(() => broadcastPages('passwords-changed'));
 cards.onChange(() => broadcastPages('cards-changed'));
 bookmarks.onChange(() => { for (const w of wins) w.pushState(); broadcastPages('bookmarks-changed'); });
-let lastDarkMode = settings.darkMode;
+let lastDarkMode = settings.darkMode, lastSpell = JSON.stringify([settings.spell, settings.spellLangs]);
 let lastLists = `${settings.shieldPolish}|${settings.shieldCookies}`, lastPhishing = settings.phishing;
 onSettings(() => {
   if (`${settings.shieldPolish}|${settings.shieldCookies}` !== lastLists) { lastLists = `${settings.shieldPolish}|${settings.shieldCookies}`; shield.rebuild().then(() => broadcastPages('settings-changed')); }
   if (settings.phishing !== lastPhishing) { lastPhishing = settings.phishing; if (settings.phishing) shield.loadPhishing().then(() => broadcastPages('settings-changed')).catch(() => {}); }
   if (settings.darkMode !== lastDarkMode) { lastDarkMode = settings.darkMode; applyDarkEverywhere(); }
+  const spell = JSON.stringify([settings.spell, settings.spellLangs]);
+  if (spell !== lastSpell) { lastSpell = spell; for (const ses of sessions) applySpelling(ses); }
   for (const w of wins) w.pushState();
   broadcastPages('settings-changed');
 });
@@ -2389,6 +3235,7 @@ app.on('second-instance', (_e, argv) => {
   if (argv.includes('--new-window')) return new Win({ urls: urlsFromArgv(argv) });
   const urls = urlsFromArgv(argv);
   const w = lastFocused || [...wins][0];
+  if (INST.kind === 'app' && w) { if (w.base.isMinimized()) w.base.restore(); w.base.show(); return w.base.focus(); }
   if (!w) return new Win({ urls });
   if (urls.length) urls.forEach((u) => w.addTab(u)); else w.addTab(NEWTAB);
   if (w.base.isMinimized()) w.base.restore();
@@ -2417,11 +3264,12 @@ app.on('before-quit', () => {
   icloud.stop();
   dock.close();   // the dock also drops our entry once we leave the bus
   require('./keyring').stop();
+  speech.stop();
   saveSession();
   passwords.flush();
   cards.flush();
   store.flushAll([['history.json', () => Object.fromEntries(history)], ['stats.json', () => stats], ['settings.json', () => settings],
-    ['bookmarks.json', () => bookmarks.get()], ['permissions.json', () => permissions], ['hidden.json', () => hiddenItems], ['downloads.json', dlSnapshot]]);
+    ['bookmarks.json', () => bookmarks.get()], ['permissions.json', () => perms.data], ['hidden.json', () => hiddenItems], ['downloads.json', dlSnapshot], ['reading.json', () => readingList.data]]);
 });
 app.on('window-all-closed', () => app.quit());
 app.on('web-contents-created', (_e, wc) => {
@@ -2432,6 +3280,9 @@ app.whenReady().then(async () => {
   updateDock(downloadsState());   // registers the dock's right-click menu (Downloads folder) right away
   i18n.setLanguage(settings.language, app.getLocale());
   translator.init({ dir: path.join(app.getPath('userData'), 'translations'), fetch: (u, o) => net.fetch(u, o), keyring, settings, uiLang: () => i18n.lang(), ua: `linux-savanna-browser/${pkg.version} (+https://github.com/jgu-linux-apps/linux-savanna-browser)`, fixture: process.env.SAVANNA_TRANSLATE_FIXTURE || '' });
+  // one copy of the voices for all profiles and apps
+  speech.init({ dir: path.join(INST.root, 'speech'), fetch: (u, o) => net.fetch(u, o) });
+  speak.init({ settings, set: setSettings, detect: translator.detect, baseLang: translator.baseLang, uiLang: () => i18n.lang(), tell: tellPage, liveWc, t });
   nativeTheme.themeSource = 'system';
   Menu.setApplicationMenu(null);
   syncDockIcon();
@@ -2454,18 +3305,27 @@ app.whenReady().then(async () => {
   }
   passwords.init().then((r) => { if (r.migrated) console.log('[passwords] moved', r.migrated, 'logins into the GNOME keyring'); }).catch(() => {});
   shield.init().then(() => { for (const w of wins) w.pushState(); });   // lists load in the background
+  if (INST.kind !== 'app') {
+    await extensions.init({ ses: session.fromPartition('persist:savanna'), wins, lang: () => i18n.lang(), urlOf: displayUrl, openPage, closeTab: userClose,
+      focused: () => (lastFocused && !lastFocused.isPrivate && !lastFocused.base.isDestroyed() ? lastFocused : null), newWindow: (urls) => new Win({ urls }),
+      changed: () => { for (const w of wins) w.pushState(); broadcastPages('extensions-changed'); } }).catch((e) => console.warn('[ext]', e.message));
+    if (!process.env.SAVANNA_TEST_DRIVER) { setTimeout(() => extensions.checkUpdates(), 10 * 60 * 1000); setInterval(() => extensions.checkUpdates(), 24 * 3600 * 1000); }
+  }
   const argvUrls = urlsFromArgv(process.argv);
   const once = store.readJSON('restore-once.json', false);
   if (once) { try { fs.rmSync(path.join(store.dir(), 'restore-once.json')); } catch {} }
-  const saved = settings.restoreSession || once ? store.readJSON('session.json', []) : [];
+  const saved = INST.kind !== 'app' && (settings.restoreSession || once) ? store.readJSON('session.json', []) : [];
   if (process.argv.includes('--private')) new Win({ isPrivate: true, urls: argvUrls });
-  else if (saved.length && !argvUrls.length) saved.forEach((s) => new Win({ urls: s.urls, active: s.active, groups: s.groups, tabGroups: s.tabGroups }));
-  else new Win({ urls: argvUrls });
+  else if (saved.length) {
+    saved.forEach((s) => new Win({ urls: s.urls, active: s.active, groups: s.groups, tabGroups: s.tabGroups, stacks: s.stacks, tabs: Array.isArray(s.tabs) ? s.tabs : [] }));
+    for (const u of argvUrls) lastFocused.addTab(u);   // started by a link: the saved tabs come back as well
+  }
+  else new Win({ urls: INST.kind === 'app' ? [INST.url] : argvUrls });
   scheduleUpdateChecks();
   scheduleProfileBackups();
-  if (!process.env.SAVANNA_TEST_DRIVER) { setTimeout(icloudAutoCheck, 60000); setInterval(icloudAutoCheck, 30 * 60 * 1000); }
+  if (!process.env.SAVANNA_TEST_DRIVER && INST.kind === 'main') { setTimeout(icloudAutoCheck, 60000); setInterval(icloudAutoCheck, 30 * 60 * 1000); }
   if (process.env.SAVANNA_TEST_DRIVER) {   // UI tests only (tests/driver.js); never set in normal use
-    require(path.resolve(process.env.SAVANNA_TEST_DRIVER))({ cards, icloudAutoCheck, passwords, wins, Win, bookmarks, shield, settings, setSettings, NEWTAB, drm: () => drmReady, checkUpdates, toggleDark: toggleDarkForSite, dock, downloadsState });
+    require(path.resolve(process.env.SAVANNA_TEST_DRIVER))({ places, sendBackup, keyring, speech, speak, readAloud, extensions, contextMenu, INST, instances, launched, installSite, tasks, clearBrowsing, history, resolveInput, toggleReader, togglePip, savePdf, saveShot, readingList, addToReading, maySleep, sleepTab, moveTabTo, newStack, toggleStack, setPinned, openOverview, reopenClosed, closedTabs, saveSession, store, perms, cards, icloudAutoCheck, passwords, wins, Win, bookmarks, shield, settings, setSettings, NEWTAB, drm: () => drmReady, checkUpdates, toggleDark: toggleDarkForSite, dock, downloadsState });
   }
 });
 

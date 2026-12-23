@@ -1,6 +1,6 @@
 # Savanna: plan kolejnych wersji
 
-Stan: 2026-12-14 (wersja 0.6.4-beta w testach; 0.6.0-beta to pierwsze publiczne wydanie).
+Stan: 2026-12-23 (wydana wersja 0.9.4, już bez dopisku „beta”; 0.6.0-beta to pierwsze publiczne wydanie).
 Wzorem jest układ, zachowanie i funkcje Safari. Nazwa, ikona i grafiki są własne (bez logo i znaków Apple).
 
 ## Zrobione
@@ -76,10 +76,40 @@ Wzorem jest układ, zachowanie i funkcje Safari. Nazwa, ikona i grafiki są wła
   na belce i pasku zakładek (także z maksymalizacji), koniec błędu `[dock] bus: write after end` przy zamykaniu.
 - 0.6.8-beta: tryb ciemny zostaje włączony na stronach z upartym białym oknem (np. zgody na Onecie): Savanna przyciemnia samo okno,
   a cały tryb ciemny wyłącza dopiero wtedy, gdy tekst nadal jest nieczytelny.
+- 0.6.9-beta: ochrona przed fingerprintingiem i hasła działają też w ramkach wewnątrz stron (także pustych i w kartach otwartych przez stronę);
+  ramki CAPTCHA, płatności i logowania Google/Apple/Microsoft bez szumu, karty płatnicze nigdy w ramkach. Znane braki: `window[0]`
+  pustej ramki oraz lista haseł w ramce z tej samej witryny, po której okno strona sięga, zanim ramka się wczyta.
+
+## 0.7.0–0.9.4 – pełna przeglądarka na co dzień (zrobione, wydane 23.12.2026)
+- 0.7.0-beta, strony: pytania o kamerę, mikrofon, lokalizację i powiadomienia, panel strony przy adresie, wybór ekranu do udostępnienia,
+  logowanie HTTP, pytanie przed opuszczeniem formularza, strona po awarii karty, sprawdzanie pisowni.
+- 0.7.1-beta, karty: kolorowe grupy z nazwą, przypięte karty, przegląd kart z wyszukiwaniem (Ctrl+Shift+A), przenoszenie między oknami,
+  zamykanie innych / po prawej, wczytywanie kart dopiero po wejściu, usypianie, przywracanie zamkniętej karty z historią.
+- 0.7.2-beta, czytanie i media: Czytnik (F9), obraz w obrazie, lista „Na później” (Ctrl+Shift+D), zapis do PDF, zrzut widocznej części i całej strony.
+- 0.8.0-beta, porządek i profile: osobne profile, strona jako aplikacja, własne wyszukiwarki ze skrótami, czyszczenie wybranych danych
+  z wybranego czasu, domyślna przeglądarka, menedżer zadań (Shift+Esc).
+- 0.9.0-beta, rozszerzenia Chrome (Manifest V3): ze sklepu, z pliku i z folderu; sprawdzanie podpisu, lista uprawnień przed dodaniem,
+  przyciski na pasku z okienkami, menu, opcje, aktualizacje. Sprawdzone z Dark Reader, SponsorBlock i Vimium;
+  uBlock Origin Lite też startuje, ale bez blokowania połączeń.
+  Czego nie ma: Manifest V2, motywy, blokowanie połączeń przez rozszerzenia (robi to Tarcza), łączność z programami na komputerze
+  (np. 1Password, KeePassXC), panel boczny, dostęp do ciasteczek, zakładek, historii i pobranych, skróty klawiszowe rozszerzeń.
+- 0.9.1-beta, optymalizacja (pomiary w sesji testowej bez karty graficznej, 12 zapisanych kart, 0.6.8 → 0.9.0): start 2,5–2,8 s → 1,8–2,0 s,
+  pamięć ok. 685 → 474 MB, 16 → 5 procesów. Pierwszy start nowego profilu lub aplikacji 3,6–5,3 s → 1,7 s (gotowy Widevine z profilu
+  domyślnego). Trzy rozszerzenia kosztują ok. 60 ms startu i 100 MB. Sprawdzone i zostawione: skrypt w ramkach stron (poniżej 1 ms na ramkę),
+  pasek narzędzi (8 ms na odświeżenie przy 73 kartach), praca w tle (ok. 0,1% procesora).
+- 0.9.2-beta, czytanie na głos (Piper, na komputerze użytkownika): artykuł, zwykła strona albo zaznaczenie; odtwarzacz na pasku, zaznaczanie
+  czytanego zdania, akapit w przód i w tył, szybkość, wybór głosu; polski, angielski, hiszpański, francuski, włoski, ukraiński.
+  Niemieckiego nie ma: jego głos uczono z symbolami, których ta wersja Pipera nie zna. Następca (piper1-gpl) wymaga Pythona.
+- 0.9.3-beta, kopia profilu: ustawienia mówią, gdzie naprawdę jest najnowsza kopia; przycisk „Połącz z iCloud”, wysłanie od razu po połączeniu,
+  sprawdzenie, że plik jest w iCloud Drive.
+- 0.9.4, strona „Kopia zapasowa” (savanna://backup): ten komputer, iCloud Drive i Google Drive (przez rclone, bez zakładania projektu),
+  wybór folderu, ponowne wysyłanie, powiadomienie o nieudanej kopii, ochrona kopii z innego komputera, przywracanie z każdego miejsca.
+  „iPhone i Safari” to teraz „Przenoszenie z Safari”. Do zrobienia: własna rejestracja Savanny w Google, gdy rclone wyłączy swoją
+  (`CLIENT` w src/gdrive.js).
 
 ## 0.6.x – codzienna wygoda (następne, proponowane)
 1. ~~Lista pobranych, okienko przy ☆, pasek stanu linku, „Wycisz inne karty”, ukrywanie elementów, polska lista, banery ciasteczek, phishing~~ (0.6.4).
-2. Czytnik (Reader) w stylu Safari; obraz w obrazie dla filmów (przycisk przy filmie).
+2. ~~Czytnik (Reader) w stylu Safari; obraz w obrazie dla filmów~~ (0.7.2).
 
 ## 0.6.x – dopracowanie haseł
 - ~~Generator silnych haseł, ostrzeżenia (słabe, powtórzone, wycieki), kody jednorazowe TOTP~~ (0.6.4).
@@ -87,14 +117,14 @@ Wzorem jest układ, zachowanie i funkcje Safari. Nazwa, ikona i grafiki są wła
 
 ## 0.7 – Safari: układ i organizacja
 - Układ kart „Kompaktowy” jest od 0.5.7; ewentualnie „Osobny” do wyboru.
-- Pasek boczny: zakładki, Lista Czytelnicza, grupy kart. Przegląd kart (siatka miniatur).
-- Grupy kart: podstawowe są od 0.5.7. Profile (osobne ciasteczka, historia i hasła, np. „Prywatny” / „Praca”).
+- Pasek boczny: zakładki, Lista Czytelnicza, grupy kart. ~~Przegląd kart~~ (0.7.1).
+- ~~Grupy kart z kolorami~~ (0.7.1). ~~Profile~~ (0.8.0).
 - Strona startowa do ustawienia (kolejność sekcji, tło).
 
 ## 0.8 – iPhone i system
 - ~~„Wyślij na iPhone'a”: kod QR z adresem bieżącej strony~~ (0.6.4).
 - Lista Czytelnicza z zapisem stron offline.
-- „Dodaj do Docka”: strona jako osobna aplikacja z własną ikoną.
+- ~~„Dodaj do Docka”: strona jako osobna aplikacja z własną ikoną~~ (0.8.0).
 - Automatyczny import zakładek i haseł z wybranego folderu (np. eksportów z Maca w iCloud Drive).
 
 ## Wydanie

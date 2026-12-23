@@ -1,0 +1,94 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:">
+<title>Backup</title>
+<link rel="stylesheet" href="pages.css">
+<link rel="stylesheet" href="backup.css">
+</head>
+<body>
+<div class="wrap">
+  <h1 data-s="profTitle">Backup</h1>
+  <p class="muted" data-s="profIntro"></p>
+  <div class="card">
+    <div class="setting" id="p-on" hidden>
+      <i id="p-dot" class="dot"></i>
+      <div class="txt"><div id="p-where"></div><div class="hint" data-s="profOn"></div></div>
+      <button id="p-now" class="btn primary" data-s="profNow">Back up now</button>
+    </div>
+    <div class="form" id="p-off" hidden>
+      <div class="ft" data-s="bkOff"></div>
+      <div class="prow"><input id="p-pw" type="password" data-ph="profPw" autocomplete="new-password"><input id="p-pw2" type="password" data-ph="profPw2" autocomplete="new-password"><button id="p-setup" class="btn primary" data-s="profSetup">Turn on</button></div>
+      <div class="warnl small" data-s="profWarn"></div>
+    </div>
+    <div id="p-msg" class="msg small"></div>
+  </div>
+
+  <h2 id="places" data-s="bkPlaces">Where to keep the backup</h2>
+  <div class="card" id="placecard">
+    <div class="setting" id="local">
+      <svg class="pic" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2.5 19.500h19"/></svg>
+      <div class="txt"><div data-s="bkLocal">This computer</div><div class="small st"></div></div>
+      <button class="btn" id="l-show" data-s="bkShow">Show the file</button>
+    </div>
+    <div class="place" id="icloud">
+      <div class="setting">
+        <svg class="pic" viewBox="0 0 24 24"><path d="M7 18.500a4.500 4.500 0 0 1-.6-8.960A5.800 5.800 0 0 1 17.600 10.600 4 4 0 0 1 17 18.500z"/></svg>
+        <div class="txt"><div data-s="bkICloud">iCloud Drive</div><div class="small st"></div><div class="hint who"></div>
+          <label class="want"><input type="checkbox"> <span data-s="bkWant"></span></label></div>
+        <div class="btns"></div>
+      </div>
+      <div class="form" id="ic-login" hidden>
+        <div class="prow"><input id="ic-id" type="text" data-ph="icAppleId" autocomplete="username"><input id="ic-pw" type="password" data-ph="icPassword" autocomplete="off"><button id="ic-connect" class="btn primary" data-s="icConnect">Connect</button><button class="btn close" data-s="bkCancel">Cancel</button></div>
+        <div class="muted small" data-s="icPwHint"></div>
+      </div>
+      <div class="form" id="ic-2fa" hidden><div class="prow"><input id="ic-code" type="text" inputmode="numeric" maxlength="6" data-ph="icCode"><button id="ic-verify" class="btn primary" data-s="icVerify">OK</button></div></div>
+      <div id="ic-msg" class="msg small"></div>
+    </div>
+    <div class="place" id="gdrive">
+      <div class="setting">
+        <svg class="pic" viewBox="0 0 24 24"><path d="M8.800 4h6.400l6 10.500-3.200 5.500H6l-3.200-5.500zM8.800 4l6.200 10.500h6.200M15.200 4 6 20M2.800 14.500H15"/></svg>
+        <div class="txt"><div data-s="bkGDrive">Google Drive</div><div class="small st"></div><div class="hint who"></div>
+          <label class="want"><input type="checkbox"> <span data-s="bkWant"></span></label></div>
+        <div class="btns"></div>
+      </div>
+      <div class="form" id="gd-login" hidden>
+        <div data-s="gdIntro"></div>
+        <div class="muted small" data-s="gdSafe"></div>
+        <div class="prow"><button id="gd-connect" class="btn primary" data-s="gdSignIn">Sign in with Google</button><button class="btn close" data-s="bkCancel">Cancel</button></div>
+      </div>
+      <div class="form" id="gd-wait" hidden><div class="prow"><span class="grow" data-s="gdWait"></span><button id="gd-cancel" class="btn" data-s="bkCancel">Cancel</button></div></div>
+      <div class="form" id="gd-folder" hidden>
+        <label class="ft" for="gd-name" data-s="gdWhere">Folder</label>
+        <div class="prow"><input id="gd-name" type="text" maxlength="150" spellcheck="false"><button id="gd-save" class="btn primary"></button></div>
+        <div class="muted small" data-s="gdFolderHint"></div>
+      </div>
+      <div id="gd-msg" class="msg small"></div>
+    </div>
+  </div>
+
+  <h2 id="restore" data-s="profRestore">Restore from a backup</h2>
+  <div class="card">
+    <div class="form" id="r-from"><div class="prow"><button id="r-local" class="btn" data-s="bkFromLocal"></button><button id="r-icloud" class="btn" data-s="profFromICloud"></button><button id="r-gdrive" class="btn" data-s="bkFromGDrive"></button><button id="r-file" class="btn" data-s="profFromFile"></button></div></div>
+    <div class="form" id="r-unlock" hidden>
+      <div id="r-found" class="small"></div>
+      <div class="prow"><input id="r-pw" type="password" data-ph="bkPw" autocomplete="off"><button id="r-open" class="btn primary" data-s="profUnlock">Open</button></div>
+    </div>
+    <div class="form" id="r-choose" hidden>
+      <div id="r-contents" class="small"></div>
+      <label><input type="checkbox" id="r-bm" checked> <span data-s="profRBm"></span></label>
+      <label><input type="checkbox" id="r-pws" checked> <span data-s="profRPw"></span></label>
+      <label><input type="checkbox" id="r-hi" checked> <span data-s="profRHist"></span></label>
+      <label><input type="checkbox" id="r-set" checked> <span data-s="profRSet"></span></label>
+      <div id="r-hint" class="muted small"></div>
+      <div><button id="r-go" class="btn primary" data-s="profRestoreBtn">Restore</button></div>
+    </div>
+    <div id="r-msg" class="msg small"></div>
+  </div>
+  <div class="prow foot" id="p-more" hidden><button id="p-saveas" class="btn" data-s="profSaveAs">Save to a file…</button><button id="p-disable" class="btn danger" data-s="profDisable">Turn off</button></div>
+</div>
+<script src="common.js"></script>
+<script src="backup.js"></script>
+</body>
+</html>

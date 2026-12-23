@@ -1,0 +1,50 @@
+/* Pinned tabs, coloured groups in the strip, the tab overview - Aurora light/dark, variables from app.css */
+.c-blue { --gc: #2f6fed; --gt: #fff; } .c-purple { --gc: #7a4de8; --gt: #fff; } .c-pink { --gc: #cf2f7f; --gt: #fff; } .c-red { --gc: #d0342c; --gt: #fff; }
+.c-orange { --gc: #f0913a; --gt: #2b1500; } .c-yellow { --gc: #f2c230; --gt: #2b2100; } .c-green { --gc: #1c7f4d; --gt: #fff; } .c-cyan { --gc: #35c3dd; --gt: #04252c; } .c-grey { --gc: #667085; --gt: #fff; }
+.chipg { -webkit-app-region: no-drag; display: flex; align-items: center; gap: 5px; flex: 0 0 auto; max-width: 150px; height: 24px; padding: 0 10px; border-radius: 8px; background: var(--gc); color: var(--gt); font-size: 12px; font-weight: 600; }
+.chipg span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chipg.noname { width: 18px; height: 18px; padding: 0; border-radius: 50%; }
+.chipg.noname.shut { width: auto; height: 24px; padding: 0 8px; border-radius: 8px; }
+.chipg b { font-weight: 700; opacity: .85; }
+.chipg:hover { filter: brightness(1.08); }
+.chipg.over { box-shadow: 0 0 0 2px var(--accent); }
+.tab.ing::after, #pill.ing::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: 0; height: 3px; border-radius: 3px 3px 0 0; background: var(--gc); pointer-events: none; }
+.tab.pinned { flex: 0 0 38px; min-width: 38px; padding: 0; }
+.tab.pinned .title, .tab.pinned .x { display: none; }
+.tab.pinned .aud { position: absolute; right: 0; top: 0; width: 15px; height: 15px; background: var(--pop); border-radius: 50%; }
+.tab.pinned .aud svg { width: 10px; height: 10px; }
+.tab.asleep .fav, .tab.asleep .title { opacity: .55; }
+#pill.pinned { flex-grow: 1.4; }
+#stackpop { width: 300px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+.dots { display: flex; justify-content: space-between; }
+.dot { width: 24px; height: 24px; border-radius: 50%; background: var(--gc); }
+.dot.on { box-shadow: 0 0 0 2px var(--pop), 0 0 0 4px var(--accent); }
+
+#overview { position: fixed; inset: 0; z-index: 6; background: var(--bar); background-color: var(--bar-solid); overflow: auto; padding: 20px 28px 40px; -webkit-app-region: no-drag; animation: pop .12s ease-out; }
+body.private #overview { --fg: #17122e; --fg2: rgba(23, 18, 46, .80); --fg3: rgba(23, 18, 46, .56); --hover: rgba(23, 18, 46, .08); color: var(--fg); }
+@media (prefers-color-scheme: dark) { body.private #overview { --fg: #ecebff; --fg2: rgba(236, 235, 255, .62); --fg3: rgba(236, 235, 255, .36); --hover: rgba(255, 255, 255, .08); } }
+.ovtop { display: flex; align-items: center; gap: 12px; max-width: 620px; margin: 0 auto 18px; }
+#ovq { flex: 1; height: 38px; border-radius: 11px; border: 0; outline: 0; padding: 0 14px; font: inherit; font-size: 15px; color: var(--fg); background: var(--pop); box-shadow: 0 0 0 1px var(--line); user-select: text; }
+#ovq:focus { box-shadow: 0 0 0 2px var(--accent); }
+.ovh { max-width: 1240px; margin: 18px auto 8px; font-size: 12.5px; font-weight: 600; color: var(--fg2); }
+.ovgrid { max-width: 1240px; margin: 0 auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(216px, 1fr)); gap: 14px; }
+.ovc { position: relative; border-radius: 12px; background: var(--pop); box-shadow: 0 0 0 1px var(--line); overflow: hidden; text-align: left; }
+.ovc:hover, .ovc.sel { box-shadow: 0 0 0 2px var(--accent); }
+.ovc.now { box-shadow: 0 0 0 2px var(--accent2); }
+.ovp { height: 124px; background: var(--hover); display: grid; place-items: center; overflow: hidden; }
+.ovp img.th { width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.ovp img.fv { width: 34px; height: 34px; object-fit: contain; }
+.ovp svg { width: 34px; height: 34px; color: var(--fg3); }
+.ovt { display: flex; align-items: center; gap: 7px; padding: 8px 10px; font-size: 12.5px; }
+.ovt span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ovt i { width: 10px; height: 10px; border-radius: 50%; background: var(--gc); flex: none; }
+.ovt em { font-style: normal; font-size: 11px; color: var(--fg3); }
+.ovx { position: absolute; right: 6px; top: 6px; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--pop); color: var(--fg); opacity: 0; box-shadow: 0 0 0 1px var(--line); }
+.ovx svg { width: 13px; height: 13px; }
+.ovc:hover .ovx, .ovc.sel .ovx { opacity: 1; }
+.ovclosed { max-width: 1240px; margin: 0 auto; display: flex; flex-wrap: wrap; gap: 8px; }
+.ovclosed button { max-width: 280px; padding: 7px 12px; border-radius: 9px; background: var(--pop); box-shadow: 0 0 0 1px var(--line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--fg); }
+.ovclosed button:hover, .ovclosed button.sel { box-shadow: 0 0 0 2px var(--accent); }
+.ovnone { text-align: center; color: var(--fg2); padding: 40px 0; }
+.mdot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--gc); }
+.shareit svg { width: 16px; height: 16px; color: var(--fg3); }

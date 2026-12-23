@@ -29,7 +29,14 @@ $('backdrop').addEventListener('mousedown', () => { closeMenus(true); closeSugge
 $('backdrop').addEventListener('contextmenu', (e) => e.preventDefault());
 
 // ---------- tabs ----------
-let dragId = null;
+let dragId = null, dragStack = null;   // the tab or coloured group being dragged
+const foreignTab = (e) => dragId == null && dragStack == null && e.dataTransfer.types.includes('text/x-savanna-tab');   // from another window
+function dropOn(e, tabId) {
+  e.preventDefault();
+  if (dragStack != null) ui.send('moveStack', dragStack, tabId);
+  else if (dragId == null) { const id = Number(e.dataTransfer.getData('text/x-savanna-tab')); if (id) ui.send('adoptTab', id, tabId); }
+  else if (dragId !== tabId) ui.send('moveTab', dragId, state.tabs.findIndex((z) => z.id === tabId));
+}
 // Buttons inside a tab act on mouseup: a mousedown on the tab activates it and the strip is redrawn,
 // so a 'click' (down and up on the same element) would never arrive on the new button.
 function tabButton(btn, fn) {
@@ -71,9 +78,16 @@ function renderTabs() {
   for (const c of [...strip.children]) if (c !== pill) c.remove();
   const ai = Math.max(0, state.tabs.findIndex((z) => z.id === state.active));
   strip.classList.toggle('multi', state.tabs.length > 1);
+  const chips = new Set();
   state.tabs.forEach((tb, i) => {
-    if (i === ai) return;
-    const d = el('div', 'tab' + (tb.loading ? ' loading' : ''));
+    const st = tb.stack && stackOf(tb.stack);
+    if (st && !chips.has(st.id)) {
+      chips.add(st.id);
+      const c = stackChip(st, state.tabs.filter((x) => x.stack === st.id).length);
+      if (i <= ai) strip.insertBefore(c, pill); else strip.appendChild(c);
+    }
+    if (i === ai || (st && st.collapsed)) return;
+    const d = el('div', 'tab' + (tb.loading ? ' loading' : '') + (tb.pinned ? ' pinned' : '') + (tb.asleep ? ' asleep' : '') + (st ? ` ing c-${st.color}` : ''));
     d.dataset.id = tb.id;
     d.title = tb.title;
     d.draggable = true;
@@ -93,27 +107,33 @@ function renderTabs() {
     d.addEventListener('mousedown', (e) => { if (e.button === 0) ui.send('activate', tb.id); });
     d.addEventListener('auxclick', (e) => { if (e.button === 1) closeByMouse(tb.id); });
     d.addEventListener('contextmenu', (e) => { e.preventDefault(); ui.send('tabMenu', tb.id, e.clientX, e.clientY); });
-    d.addEventListener('dragstart', (e) => { dragId = tb.id; d.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; });
-    d.addEventListener('dragend', () => { dragId = null; d.classList.remove('dragging'); });
-    d.addEventListener('dragover', (e) => { if (dragId != null) e.preventDefault(); });
-    d.addEventListener('drop', (e) => {
-      e.preventDefault();
-      if (dragId == null || dragId === tb.id) return;
-      ui.send('moveTab', dragId, state.tabs.findIndex((z) => z.id === tb.id));
+    d.addEventListener('dragstart', (e) => { dragId = tb.id; d.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/x-savanna-tab', String(tb.id)); });
+    d.addEventListener('dragend', (e) => {
+      dragId = null; d.classList.remove('dragging');
+      // let go well below the bar or outside the window: the tab gets a window of its own
+      const out = e.clientY > bars.offsetHeight + 60 || e.clientY < -40 || e.clientX < -40 || e.clientX > window.innerWidth + 40;
+      if (e.dataTransfer.dropEffect === 'none' && out && state.tabs.length > 1) ui.send('detachTab', tb.id);
     });
+    d.addEventListener('dragover', (e) => { if (dragId != null || dragStack != null || foreignTab(e)) e.preventDefault(); });
+    d.addEventListener('drop', (e) => dropOn(e, tb.id));
     if (i < ai) strip.insertBefore(d, pill); else strip.appendChild(d);
   });
   applyFreeze();
   const act = state.tabs[ai];
   const aud = $('pillaud');
+  const as = act && act.stack && stackOf(act.stack);
+  pill.classList.remove(...[...pill.classList].filter((c) => c.startsWith('c-')));
+  pill.classList.toggle('ing', !!as); if (as) pill.classList.add('c-' + as.color);
+  pill.classList.toggle('pinned', !!(act && act.pinned));
+  $('ovbtn').hidden = state.tabs.length < 2 && !(state.stacks || []).length;
   aud.hidden = !(act && (act.audible || act.muted));
   if (act) aud.querySelector('use').setAttribute('href', act.muted ? '#i-muted' : '#i-speaker');
   const g = state.group;
   $('groupname').textContent = g && g.name ? g.name : '';
   $('groupbtn').classList.toggle('named', !!(g && g.name));
 }
-$('pill').addEventListener('dragover', (e) => { if (dragId != null) e.preventDefault(); });
-$('pill').addEventListener('drop', (e) => { e.preventDefault(); if (dragId != null) ui.send('moveTab', dragId, state.tabs.findIndex((z) => z.id === state.active)); });
+$('pill').addEventListener('dragover', (e) => { if (dragId != null || dragStack != null || foreignTab(e)) e.preventDefault(); });
+$('pill').addEventListener('drop', (e) => { if (dragId != null || dragStack != null || foreignTab(e)) dropOn(e, state.active); });
 $('pill').addEventListener('auxclick', (e) => { if (e.button === 1 && e.target !== addr) closeByMouse(state.active); });
 $('pill').addEventListener('contextmenu', (e) => {
   e.preventDefault();
@@ -162,7 +182,7 @@ function renderToolbar() {
   const sec = $('secure');
   sec.classList.toggle('warn', !!state.insecure);
   sec.querySelector('use').setAttribute('href', state.insecure ? '#i-warn' : '#i-lock');
-  sec.style.display = state.secure || state.insecure ? '' : 'none';
+  $('securebtn').hidden = !(state.secure || state.insecure);
   sec.setAttribute('aria-label', state.insecure ? S.insecure : S.secure);
   // zoom: a "125%" badge while the page is not at 100%; every change flashes it, and going back to 100% shows "100%" briefly
   const z = state.zoom || 100, zi = $('zoomind');
@@ -177,6 +197,8 @@ function renderToolbar() {
   const showZoom = z !== 100 || zi.classList.contains('flash');
   zi.hidden = !showZoom;
   pill.classList.toggle('zoomed', showZoom);
+  const rd = $('rdbtn'); rd.hidden = !state.reader; rd.classList.toggle('on', state.reader === 'on'); rd.title = state.reader === 'on' ? S.rdHide : S.rdShow;
+  $('rdlook').hidden = state.reader !== 'on'; $('pipbtn').hidden = !state.pip;
   const trb = $('trbtn'), trs = state.translate;
   trb.hidden = !trs;
   trb.className = 'pillbtn' + (trs ? ' ' + trs : '');
@@ -563,7 +585,9 @@ function buildMenu(items, depth) {
   for (const it of items) {
     if (it.sep) { m.appendChild(el('div', 'msep')); continue; }
     const row = el('div', 'mi' + (it.enabled ? '' : ' dis') + (it.submenu ? ' sub' : ''));
-    row.appendChild(el('span', 'mc', it.checked === true ? '✓' : ''));
+    const mk = el('span', 'mc', it.checked === true ? '✓' : '');
+    if (it.color) mk.appendChild(el('i', 'mdot c-' + it.color));
+    row.appendChild(mk);
     row.appendChild(el('span', 'ml', it.label));
     row.appendChild(el('span', 'ma', it.submenu ? '›' : it.accel));
     row._open = () => openSub(row, it, depth, m);
@@ -860,9 +884,12 @@ ui.on('init', (d) => {
   findIn.placeholder = S.findPlaceholder;
   document.querySelectorAll('[data-tip]').forEach((b) => { b.title = S[b.dataset.tip] || ''; });
   if (d.private) { $('privbadge').hidden = false; $('privbadge').querySelector('span').textContent = S.privateBadge; $('privbadge').title = S.privateHint; }
+  if (d.inst && d.inst.kind === 'profile') { const b = $('instbadge'); b.hidden = false; b.textContent = d.inst.name; b.className = 'c-' + d.inst.color; b.title = S.prMenu; }
+  if (d.inst && d.inst.kind === 'app') { document.body.classList.add('app'); $('apptitle').hidden = false; }
 });
 $('zoomind').addEventListener('click', () => ui.send('zoom', 0));
-ui.on('state', (s) => { state = s; renderTabs(); renderToolbar(); });
+ui.on('state', (s) => { state = s; renderTabs(); renderToolbar(); const a = s.tabs.find((x) => x.id === s.active); document.body.classList.toggle('many', s.tabs.length > 1); $('apptitle').textContent = a ? a.title : ''; });
+$('instbadge').addEventListener('click', () => { const r = $('instbadge').getBoundingClientRect(); ui.send('profilesMenu', r.left, r.bottom + 6); });
 ui.on('focusAddress', (soft) => {
   if (soft && document.activeElement === addr) { focusedAddress = true; $('pill').classList.add('focus'); return; }
   addr.focus();

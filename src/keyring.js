@@ -7,10 +7,11 @@ const { spawn } = require('child_process');
 const TEST = !!process.env.SAVANNA_TEST_PLAINVAULT;
 const mem = { pw: new Map(), key: new Map(), card: new Map() };
 
+let space = '';   // entries of a profile or of a site opened as an app (letters and digits)
 let proc = null;
 function start() {
   if (proc) return;
-  const p = spawn('python3', ['-I', path.join(__dirname, 'keyring_store.py')], { stdio: ['pipe', 'pipe', 'ignore'] });
+  const p = spawn('python3', ['-I', path.join(__dirname, 'keyring_store.py'), ...(space ? [space] : [])], { stdio: ['pipe', 'pipe', 'ignore'] });
   const q = [];
   let out = '';
   p.queue = q;
@@ -70,5 +71,12 @@ module.exports = {
   storeKey: (name, secret) => must({ cmd: 'store_key', name, secret }),
   getKey: async (name) => (await must({ cmd: 'get_key', name })).secret,
   deleteKey: (name) => must({ cmd: 'delete_key', name }),
+  setSpace: (s) => { space = String(s).replace(/[^a-z0-9]/gi, ''); },
+  // everything stored for a removed profile or app; a helper of its own, because the running one serves this profile
+  wipe: (s) => (TEST || !/^[a-z0-9]{6,}$/.test(s) ? Promise.resolve(TEST) : new Promise((done) => {
+    const p = spawn('python3', ['-I', path.join(__dirname, 'keyring_store.py'), s], { stdio: ['pipe', 'pipe', 'ignore'], timeout: 60000 });
+    let out = ''; p.stdout.on('data', (d) => { out += d; }); p.on('error', () => done(false)); p.on('close', () => done(/"ok": true/.test(out)));
+    p.stdin.end(JSON.stringify({ cmd: 'wipe' }) + '\n');
+  })),
   stop: () => { if (proc) { try { proc.kill(); } catch {} proc = null; } },
 };

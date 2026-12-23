@@ -40,4 +40,12 @@ function isPaymentPage(url) {
   return CHECKOUT_PATH.test(p);
 }
 
-module.exports = { isSafeService, isPaymentPage, SAFE_SITES, SAFE_HOSTS };
+// Frames that get no fingerprinting noise: CAPTCHAs, anti-fraud checks, payment gateways, embedded sign-in windows, and
+// every frame of a checkout page (3-D Secure windows live on the banks' own addresses). They judge the browser by the
+// very values the noise changes, and a wrong verdict there blocks a payment or a login.
+const FRAME_ALONE = /^https:\/\/(www\.google\.com\/recaptcha\/|(www\.)?recaptcha\.net\/|accounts\.(google|youtube)\.com\/|(idmsa|appleid)\.apple\.com\/|login\.(microsoftonline|live)\.com\/)/i;
+function leaveFrameAlone(topUrl, frameUrl) {
+  return isSafeService(frameUrl) || FRAME_ALONE.test(frameUrl || '') || isPaymentPage(topUrl);
+}
+
+module.exports = { leaveFrameAlone, isSafeService, isPaymentPage, SAFE_SITES, SAFE_HOSTS };

@@ -27,7 +27,8 @@ PW = Secret.Schema.new("io.github.jgu.Savanna.Password", Secret.SchemaFlags.NONE
                        {"id": S, "origin": S, "username": S, "application": S})
 KEY = Secret.Schema.new("io.github.jgu.Savanna.Key", Secret.SchemaFlags.NONE, {"name": S, "application": S})
 CARD = Secret.Schema.new("io.github.jgu.Savanna.Card", Secret.SchemaFlags.NONE, {"id": S, "application": S})
-APP = "linux-savanna-browser"
+# every profile and every site opened as an app has entries of its own
+APP = "linux-savanna-browser" + (":" + sys.argv[1] if len(sys.argv) > 1 and sys.argv[1].isalnum() else "")
 
 
 def label(origin, username):
@@ -81,6 +82,12 @@ def handle(req):
         return {"secret": Secret.password_lookup_sync(KEY, {"name": str(req["name"]), "application": APP}, None)}
     if cmd == "delete_key":
         Secret.password_clear_sync(KEY, {"name": str(req["name"]), "application": APP}, None)
+        return {}
+    if cmd == "wipe":  # a removed profile or app; never the default one
+        if ":" not in APP:
+            raise ValueError("refused")
+        for schema in (PW, CARD, KEY):
+            Secret.password_clear_sync(schema, {"application": APP}, None)
         return {}
     raise ValueError("bad command")
 

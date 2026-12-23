@@ -17,42 +17,26 @@
   <h2 data-s="setPrivacy">Privacy and security</h2>
   <div class="card" id="privacy"></div>
 
+  <h2 id="perms" data-s="setPerms">Site permissions</h2>
+  <div class="card" id="permcard"></div>
+
+  <h2 id="engines" data-s="seTitle">Own search engines</h2>
+  <div class="card" id="secard"></div>
+
+  <h2 id="profiles" data-s="prTitle">Separate profiles</h2>
+  <div class="card" id="prcard"></div>
+
+  <h2 id="apps" data-s="apCard">Sites as apps</h2>
+  <div class="card" id="apcard"></div>
+
+  <h2 id="speech" data-s="spTitle">Read aloud</h2>
+  <div class="card" id="spcard"></div>
+
   <h2 id="translate" data-s="setTranslate">Translation</h2>
   <div class="card" id="trcard"></div>
 
-  <h2 id="profile" data-s="profTitle">Savanna profile</h2>
-  <div class="card pcard">
-    <p class="muted small" data-s="profIntro"></p>
-    <div id="p-off" hidden>
-      <div class="prow"><input id="p-pw" type="password" data-ph="profPw" autocomplete="new-password"><input id="p-pw2" type="password" data-ph="profPw2" autocomplete="new-password"></div>
-      <div class="warnl small" data-s="profWarn"></div>
-      <button id="p-setup" class="btn primary" data-s="profSetup">Turn on</button>
-    </div>
-    <div id="p-on" hidden>
-      <div class="ok" data-s="profOn"></div>
-      <div id="p-last" class="muted small"></div>
-      <label class="pl"><input type="checkbox" id="p-upload"> <span data-s="profUpload"></span></label>
-      <div id="p-uphint" class="muted small" data-s="profUploadNeedsLogin" hidden></div>
-      <div class="prow"><button id="p-now" class="btn primary" data-s="profNow">Back up</button><button id="p-saveas" class="btn" data-s="profSaveAs">Save</button><button id="p-disable" class="btn danger" data-s="profDisable">Off</button></div>
-    </div>
-    <div class="psep"></div>
-    <div class="ft" data-s="profRestore">Restore</div>
-    <div class="prow"><button id="r-icloud" class="btn" data-s="profFromICloud">iCloud</button><button id="r-file" class="btn" data-s="profFromFile">File</button></div>
-    <div id="r-unlock" hidden>
-      <div id="r-found" class="small"></div>
-      <div class="prow"><input id="r-pw" type="password" data-ph="profPw" autocomplete="off"><button id="r-open" class="btn primary" data-s="profUnlock">Open</button></div>
-    </div>
-    <div id="r-choose" hidden>
-      <div id="r-contents" class="small"></div>
-      <label class="pl"><input type="checkbox" id="r-bm" checked> <span data-s="profRBm"></span></label>
-      <label class="pl"><input type="checkbox" id="r-pws" checked> <span data-s="profRPw"></span></label>
-      <label class="pl"><input type="checkbox" id="r-hi" checked> <span data-s="profRHist"></span></label>
-      <label class="pl"><input type="checkbox" id="r-set" checked> <span data-s="profRSet"></span></label>
-      <div id="r-hint" class="muted small"></div>
-      <button id="r-go" class="btn primary" data-s="profRestoreBtn">Restore</button>
-    </div>
-    <div id="p-msg" class="small"></div>
-  </div>
+  <h2 id="profile" data-s="profTitle">Backup</h2>
+  <div class="card"><div class="setting"><div class="txt"><div id="bkstate"></div><div class="hint" data-s="bkSetHint"></div></div><button id="bkopen" class="btn" data-s="bkOpen">Open</button></div></div>
 
   <h2 id="updates" data-s="setUpdates">Updates</h2>
   <div class="card" id="upcard">
@@ -61,9 +45,13 @@
       <button id="upinstall" class="btn primary" data-s="upInstall" hidden>Install</button></div>
   </div>
 
-  <h2 data-s="setClear">Clear browsing data</h2>
-  <div class="card"><div class="setting"><div class="txt"><div id="clearmsg" class="muted small"></div></div>
-    <button id="clear" class="btn danger" data-s="setClearBtn">Clear…</button></div></div>
+  <h2 id="clearing" data-s="setClear">Clear browsing data</h2>
+  <div class="card pcard" id="clcard">
+    <label class="pl"><span data-s="clRange"></span> <select id="clrange"></select></label>
+    <div id="clwhat"></div>
+    <div class="muted small" data-s="clRangeHint"></div>
+    <div class="prow"><button id="clear" class="btn danger" data-s="clBtn">Clear selected</button><span id="clearmsg" class="muted small"></span></div>
+  </div>
 
   <h2 data-s="setDrm">Protected content</h2>
   <div class="card"><div class="setting"><div class="txt"><div id="drm"></div></div></div></div>
@@ -77,5 +65,6 @@
 </div>
 <script src="common.js"></script>
 <script src="settings.js"></script>
+<script src="settingsMore.js"></script>
 </body>
 </html>

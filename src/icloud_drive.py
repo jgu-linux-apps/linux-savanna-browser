@@ -20,6 +20,8 @@ import os
 import re
 import shutil
 import sys
+import tempfile
+import time
 
 # Savanna passes its own data folder (~/.config/Linux Savanna Browser/icloud-session)
 SESSION = os.environ.get("SAVANNA_ICLOUD_SESSION") or os.path.join(
@@ -27,8 +29,14 @@ SESSION = os.environ.get("SAVANNA_ICLOUD_SESSION") or os.path.join(
 EXPORT_RE = re.compile(r"^Safari Export.*\.zip$", re.I)
 UPLOAD_RE = re.compile(r"^Savanna Export.*\.zip$", re.I)
 DOWNLOADS = ("Downloads", "Pobrane")
-PROFILE_DIR = "Savanna"
-PROFILE_NAME = "Savanna Profile.savanna"
+# folders and files of the backup: today's names in Polish and English, and the ones up to 0.9.3 (see backupPlaces.js)
+PROFILE_DIRS = ("Savanna \u2013 kopia zapasowa", "Savanna \u2013 backup", "Savanna")
+PROFILE_RE = re.compile(r"^(?:Kopia zapasowa Savanny|Savanna backup|Savanna Profile)(?: \([^/]{1,40}\))?\.savanna$")
+
+
+def check_target(folder, name):
+    if folder not in PROFILE_DIRS or not PROFILE_RE.match(name):
+        raise Fail("not_allowed")
 
 
 class Fail(Exception):
@@ -113,51 +121,72 @@ class Real:
         with open(path, "rb") as f:
             self._folder().upload(f)
 
-    # ---- encrypted Savanna profile: iCloud Drive/Savanna/Savanna Profile.savanna (the only file touched there)
-    def _profile_dir(self, create):
+    # ---- encrypted backup of Savanna: only files named like PROFILE_RE in the folders PROFILE_DIRS are touched
+    def _root(self):
         if not self.api:
             raise Fail("login_required")
         drive = self.api.drive
         drive.refresh_root()
-        for child in drive.root.get_children(force=True):
-            if child.name == PROFILE_DIR and child.type == "folder":
-                return child
-        if not create:
-            return None
-        drive.root.mkdir(PROFILE_DIR)
-        drive.refresh_root()
-        for child in drive.root.get_children(force=True):
-            if child.name == PROFILE_DIR and child.type == "folder":
-                return child
-        raise Fail("not_found", PROFILE_DIR)
+        return drive
 
-    def _profile_node(self):
-        d = self._profile_dir(False)
-        if d is None:
-            return None
-        return next((c for c in d.get_children(force=True) if c.name == PROFILE_NAME and c.type == "file"), None)
+    def _dir(self, name, create=False):
+        for attempt in (0, 1):
+            drive = self._root()
+            for child in drive.root.get_children(force=True):
+                if child.name == name and child.type == "folder":
+                    return child
+            if not create or attempt:
+                break
+            drive.root.mkdir(name)
+        if create:
+            raise Fail("not_found", name)
+        return None
 
-    def profile_info(self):
-        n = self._profile_node()
+    def _profile_node(self, folder, name):
+        d = self._dir(folder)
+        return d and next((c for c in d.get_children(force=True) if c.name == name and c.type == "file"), None)
+
+    def profile_list(self):
+        out = []
+        for d in self._root().root.get_children(force=True):
+            if d.name not in PROFILE_DIRS or d.type != "folder":
+                continue
+            for c in d.get_children(force=True):
+                if c.type == "file" and PROFILE_RE.match(c.name):
+                    m = c.date_modified or c.date_changed
+                    out.append({"dir": d.name, "name": c.name, "size": c.size or 0, "modified": m.timestamp() * 1000 if m else 0})
+        return out
+
+    def profile_upload(self, path, folder, name):
+        check_target(folder, name)
+        d = self._dir(folder, create=True)
+        old = next((c for c in d.get_children(force=True) if c.name == name and c.type == "file"), None)
+        # the name in iCloud is the name of the file sent
+        tmp = tempfile.mkdtemp(prefix="savanna-ic-", dir=os.environ.get("XDG_RUNTIME_DIR") or None)
+        try:
+            src = os.path.join(tmp, name)
+            shutil.copyfile(path, src)
+            os.chmod(src, 0o600)
+            with open(src, "rb") as f:
+                if old:
+                    old.delete()   # replace our own previous copy
+                d.upload(f)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        # say "stored" only when the file is really listed there
+        size = os.path.getsize(path)
+        for wait in (0, 2, 4, 6):
+            time.sleep(wait)
+            n = self._profile_node(folder, name)
+            if n and n.size in (None, size):
+                return
+        raise Fail("not_confirmed")
+
+    def profile_download(self, folder, name, dest):
+        check_target(folder, name)
+        n = self._profile_node(folder, name)
         if not n:
-            return {"exists": False}
-        m = n.date_modified or n.date_changed
-        return {"exists": True, "size": n.size or 0, "modified": m.timestamp() * 1000 if m else 0}
-
-    def profile_upload(self, path):
-        if os.path.basename(path) != PROFILE_NAME:
-            raise Fail("not_allowed")
-        d = self._profile_dir(True)
-        old = next((c for c in d.get_children(force=True) if c.name == PROFILE_NAME and c.type == "file"), None)
-        with open(path, "rb") as f:
-            if old:
-                old.delete()   # replace our own previous copy
-            d.upload(f)
-
-    def profile_download(self, dest):
-        n = self._profile_node()
-        if not n:
-            raise Fail("not_found", PROFILE_NAME)
+            raise Fail("not_found", name)
         with n.open(stream=True) as r, open(dest + ".part", "wb", opener=lambda p, f: os.open(p, f, 0o600)) as f:
             for chunk in r.iter_content(64 * 1024):
                 f.write(chunk)
@@ -221,29 +250,30 @@ class Mock:
             raise Fail("not_allowed")
         shutil.copyfile(path, os.path.join(self.dl, os.path.basename(path)))
 
-    def _pfile(self):
-        return os.path.join(self.root, PROFILE_DIR, PROFILE_NAME)
-
-    def profile_info(self):
+    def profile_list(self):
         self._need()
-        f = self._pfile()
-        if not os.path.exists(f):
-            return {"exists": False}
-        st = os.stat(f)
-        return {"exists": True, "size": st.st_size, "modified": st.st_mtime * 1000}
+        out = []
+        for d in PROFILE_DIRS:
+            p = os.path.join(self.root, d)
+            for n in os.listdir(p) if os.path.isdir(p) else []:
+                if PROFILE_RE.match(n):
+                    st = os.stat(os.path.join(p, n))
+                    out.append({"dir": d, "name": n, "size": st.st_size, "modified": st.st_mtime * 1000})
+        return out
 
-    def profile_upload(self, path):
+    def profile_upload(self, path, folder, name):
         self._need()
-        if os.path.basename(path) != PROFILE_NAME:
-            raise Fail("not_allowed")
-        os.makedirs(os.path.dirname(self._pfile()), exist_ok=True)
-        shutil.copyfile(path, self._pfile())
+        check_target(folder, name)
+        os.makedirs(os.path.join(self.root, folder), exist_ok=True)
+        shutil.copyfile(path, os.path.join(self.root, folder, name))
 
-    def profile_download(self, dest):
+    def profile_download(self, folder, name, dest):
         self._need()
-        if not os.path.exists(self._pfile()):
-            raise Fail("not_found", PROFILE_NAME)
-        shutil.copyfile(self._pfile(), dest)
+        check_target(folder, name)
+        p = os.path.join(self.root, folder, name)
+        if not os.path.exists(p):
+            raise Fail("not_found")
+        shutil.copyfile(p, dest)
         os.chmod(dest, 0o600)
 
 
@@ -269,13 +299,13 @@ def main():
             elif cmd == "upload":
                 svc.upload(str(req.get("path", "")))
                 res = {}
-            elif cmd == "profile_info":
-                res = svc.profile_info()
+            elif cmd == "profile_list":
+                res = {"files": svc.profile_list()}
             elif cmd == "profile_upload":
-                svc.profile_upload(str(req.get("path", "")))
+                svc.profile_upload(str(req.get("path", "")), str(req.get("dir", "")), str(req.get("name", "")))
                 res = {}
             elif cmd == "profile_download":
-                svc.profile_download(str(req.get("dest", "")))
+                svc.profile_download(str(req.get("dir", "")), str(req.get("name", "")), str(req.get("dest", "")))
                 res = {}
             else:
                 raise Fail("bad_command")
