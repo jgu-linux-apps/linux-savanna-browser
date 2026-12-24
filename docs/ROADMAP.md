@@ -1,6 +1,6 @@
 # Savanna: plan kolejnych wersji
 
-Stan: 2026-12-23 (wydana wersja 0.9.4, już bez dopisku „beta”; 0.6.0-beta to pierwsze publiczne wydanie).
+Stan: 2026-12-24 (wydana wersja 0.9.5, już bez dopisku „beta”; 0.6.0-beta to pierwsze publiczne wydanie).
 Wzorem jest układ, zachowanie i funkcje Safari. Nazwa, ikona i grafiki są własne (bez logo i znaków Apple).
 
 ## Zrobione
@@ -106,6 +106,8 @@ Wzorem jest układ, zachowanie i funkcje Safari. Nazwa, ikona i grafiki są wła
   wybór folderu, ponowne wysyłanie, powiadomienie o nieudanej kopii, ochrona kopii z innego komputera, przywracanie z każdego miejsca.
   „iPhone i Safari” to teraz „Przenoszenie z Safari”. Do zrobienia: własna rejestracja Savanny w Google, gdy rclone wyłączy swoją
   (`CLIENT` w src/gdrive.js).
+- 0.9.5: okno zapisu (obraz, link, „Pytaj, gdzie zapisać”, PDF i zrzut strony) otwiera się w folderze ostatniego zapisu, także po ponownym
+  uruchomieniu; okno prywatne pamięta swój folder tylko do zamknięcia.
 
 ## 0.6.x – codzienna wygoda (następne, proponowane)
 1. ~~Lista pobranych, okienko przy ☆, pasek stanu linku, „Wycisz inne karty”, ukrywanie elementów, polska lista, banery ciasteczek, phishing~~ (0.6.4).

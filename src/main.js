@@ -49,6 +49,7 @@ const extensions = require('./extensions');
 const speech = require('./speech');
 const gdrive = require('./gdrive');
 const places = require('./backupPlaces');
+const saveDir = require('./saveDir');
 const speak = require('./speak');
 
 const NEWTAB = 'savanna://newtab/';
@@ -243,7 +244,7 @@ function setupSession(ses, isPrivate) {
   });
   applySpelling(ses);
 
-  ses.on('will-download', (_e, item, wc) => onDownload(item, wc));
+  ses.on('will-download', (_e, item, wc) => onDownload(item, wc, ses, isPrivate));
   return ses;
 }
 
@@ -285,10 +286,11 @@ function uniquePath(dir, name) {
   for (let i = 1; fs.existsSync(p) || fs.existsSync(p + '.crdownload'); i++) p = path.join(dir, `${base} (${i})${ext}`);
   return p;
 }
-function onDownload(item, wc) {
+function onDownload(item, wc, ses, isPrivate) {
   const url = item.getURL();
   // "Save link as…" and "Ask where to save" leave the path empty, so Electron shows the save dialog
-  if (saveAs.delete(url) || settings.downloadAsk) item.setSaveDialogOptions({ defaultPath: path.join(dlDir(), item.getFilename()) });
+  let asking = saveAs.delete(url) || settings.downloadAsk;
+  if (asking) item.setSaveDialogOptions({ defaultPath: path.join(saveDir.get(ses, isPrivate, dlDir()), item.getFilename()) });
   else item.setSavePath(uniquePath(dlDir(), item.getFilename()));
   const ow = wc && !wc.isDestroyed() ? winOf(wc) : null;
   let host = ''; try { host = new URL(wc && !wc.isDestroyed() && /^https?:/.test(wc.getURL()) ? wc.getURL() : url).hostname.replace(/^www\./, ''); } catch {}
@@ -297,9 +299,12 @@ function onDownload(item, wc) {
   downloads.unshift(d);
   dlItems.set(d.id, item);
   const push = () => { d.path = item.getSavePath(); d.name = d.path ? path.basename(d.path) : d.name; d.received = item.getReceivedBytes(); d.total = item.getTotalBytes(); broadcastDownloads(); };
-  item.on('updated', (_e, state) => { d.state = state === 'interrupted' ? 'interrupted' : 'progressing'; push(); });
+  // the path stays empty until the dialog is answered, and for good when it was cancelled
+  const answered = () => { const p = asking && item.getSavePath(); if (p) { asking = false; saveDir.chosen(ses, isPrivate, p); } };
+  item.on('updated', (_e, state) => { answered(); d.state = state === 'interrupted' ? 'interrupted' : 'progressing'; push(); });
   item.once('done', (_e, state) => {
     dlItems.delete(d.id);
+    answered();
     d.state = state;
     if (state === 'cancelled' && !d.received) { downloads.splice(downloads.indexOf(d), 1); broadcastDownloads(); return; }   // save dialog closed
     push();
@@ -1513,9 +1518,10 @@ const fileTitle = (tab, ext) => (String(tab.title || shield.hostOf(displayUrl(ta
 async function keepFile(tab, ext, make) {
   const w = tab.win, name = fileTitle(tab, ext);
   let file = null;
-  if (settings.downloadAsk && !process.env.SAVANNA_TEST_DRIVER) {
-    file = (await dialog.showSaveDialog(w.base, { defaultPath: path.join(dlDir(), name) })).filePath;
+  if (settings.downloadAsk) {
+    file = (await dialog.showSaveDialog(w.base, { defaultPath: path.join(saveDir.get(w.ses, w.isPrivate, dlDir()), name) })).filePath;
     if (!file) return null;
+    saveDir.chosen(w.ses, w.isPrivate, file);
   }
   try {
     const buf = await make();
