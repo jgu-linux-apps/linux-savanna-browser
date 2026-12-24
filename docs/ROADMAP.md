@@ -108,6 +108,7 @@ Wzorem jest układ, zachowanie i funkcje Safari. Nazwa, ikona i grafiki są wła
   (`CLIENT` w src/gdrive.js).
 - 0.9.5: okno zapisu (obraz, link, „Pytaj, gdzie zapisać”, PDF i zrzut strony) otwiera się w folderze ostatniego zapisu, także po ponownym
   uruchomieniu; okno prywatne pamięta swój folder tylko do zamknięcia.
+- 0.9.6: „Zapisz obraz jako…” i „Zapisz link jako…” pytają o miejsce także wtedy, gdy adres przekierowuje na inny.
 
 ## 0.6.x – codzienna wygoda (następne, proponowane)
 1. ~~Lista pobranych, okienko przy ☆, pasek stanu linku, „Wycisz inne karty”, ukrywanie elementów, polska lista, banery ciasteczek, phishing~~ (0.6.4).

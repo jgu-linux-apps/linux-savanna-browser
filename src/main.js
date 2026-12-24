@@ -289,7 +289,9 @@ function uniquePath(dir, name) {
 function onDownload(item, wc, ses, isPrivate) {
   const url = item.getURL();
   // "Save link as…" and "Ask where to save" leave the path empty, so Electron shows the save dialog
-  let asking = saveAs.delete(url) || settings.downloadAsk;
+  // (looked up by every address on the way: after a redirect `url` is no longer the one that was clicked)
+  const clicked = [url, ...item.getURLChain()].filter((u) => saveAs.delete(u)).length > 0;
+  let asking = clicked || settings.downloadAsk;
   if (asking) item.setSaveDialogOptions({ defaultPath: path.join(saveDir.get(ses, isPrivate, dlDir()), item.getFilename()) });
   else item.setSavePath(uniquePath(dlDir(), item.getFilename()));
   const ow = wc && !wc.isDestroyed() ? winOf(wc) : null;

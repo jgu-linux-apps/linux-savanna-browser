@@ -2,7 +2,7 @@
 
 A Safari-style, privacy-first web browser for Ubuntu GNOME, part of the JGu Linux Apps series.
 
-> Current release: **0.9.5**. Bug reports are welcome in [Issues](https://github.com/jgu-linux-apps/linux-savanna-browser/issues).
+> Current release: **0.9.6**. Bug reports are welcome in [Issues](https://github.com/jgu-linux-apps/linux-savanna-browser/issues).
 
 ## Features
 
@@ -121,7 +121,7 @@ Requires Ubuntu with GNOME on amd64 (developed on Ubuntu 26.10).
 Download the `.deb` from [Releases](https://github.com/jgu-linux-apps/linux-savanna-browser/releases/latest), then:
 
 ```bash
-sudo apt install ./linux-savanna-browser_0.9.5_amd64.deb
+sudo apt install ./linux-savanna-browser_0.9.6_amd64.deb
 ```
 
 For the backup in Google Drive Savanna needs `rclone` (`sudo apt install rclone`), for iCloud Drive Linux iCloud Photos.

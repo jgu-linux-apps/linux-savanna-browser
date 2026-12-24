@@ -11,7 +11,12 @@ async function checks(api, { wait, note, loaded }) {
   const OUT = process.env.SAVANNA_TEST_OUT, again = process.env.SAVANNA_SAVE_AGAIN;
   const until = async (fn, ms = 8000) => { const t0 = Date.now(); let v; while (!(v = await fn()) && Date.now() - t0 < ms) await wait(50); return v; };
   const mk = (n) => { const d = path.join(OUT, n); fs.mkdirSync(d, { recursive: true }); return d; };
+  // images whose address changes on the way (redirects), has a fragment, or is no http address at all
+  const SRC = { przekierowany: '/idz-1.png', fragment: '/fragment.png#czesc', dane: 'data:image/png;base64,' + PNG.toString('base64'), blob: '' };
   const srv = http.createServer((q, s) => {
+    const hop = /^\/idz-(\d)/.exec(q.url); if (hop) { s.writeHead(302, { location: hop[1] === '1' ? '/idz-2.png' : '/cel.png' }); return s.end(); }
+    const odd = q.url.slice(1);
+    if (odd in SRC) { s.setHeader('content-type', 'text/html'); return s.end(`<!doctype html><title>Obrazek</title><body style="margin:0"><img id="i" src="${SRC[odd]}" style="display:block;width:300px;height:300px">${odd === 'blob' ? "<script>fetch('/b.png').then((r) => r.blob()).then((b) => { document.getElementById('i').src = URL.createObjectURL(b); })</script>" : ''}`); }
     if (/\.png/.test(q.url)) { s.setHeader('content-type', 'image/png'); return s.end(PNG); }
     if (/\.bin/.test(q.url)) { s.setHeader('content-type', 'application/octet-stream'); return s.end('x'.repeat(2000)); }
     s.setHeader('content-type', 'text/html'); s.end(`<!doctype html><title>Obrazek</title><body style="margin:0"><img src="${q.url.slice(1)}.png" style="display:block;width:300px;height:300px">`);
@@ -63,6 +68,10 @@ async function checks(api, { wait, note, loaded }) {
     fs.chmodSync(B, 0o700); api.setSettings({ downloadDir: '' });
     same('folderIsBack', await saveImage(w, 'szesc', null), path.join(B, 'szesc.png'));
 
+    // the dialog also opens for a redirected image and the like, and nothing is saved behind your back
+    { const before = fs.readdirSync(dl).length, at = {}; for (const k of Object.keys(SRC)) at[k] = (await saveImage(w, k, null)) || null;
+      note('oddImages', at); for (const k of Object.keys(SRC)) note(k + 'Ok', !!at[k] && path.dirname(at[k]) === B);
+      note('nothingSilentOk', fs.readdirSync(dl).length === before); }
     // a download without a dialog goes to the downloads folder as before and changes nothing
     { const n = asked.length; w.ses.downloadURL(base + 'auto.bin'); await until(() => fs.existsSync(path.join(dl, 'auto.bin'))); await idle(); note('automaticOk', asked.length === n && fs.existsSync(path.join(dl, 'auto.bin'))); }
     // "Ask where to save": downloads and pages saved as PDF or picture use the same folder
